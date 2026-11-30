@@ -182,6 +182,39 @@
       ]
     },
     {
+      "id": "steam-store",
+      "title": "Steam store page",
+      "description": "tools/steamstore/steamstore.py and the steam-store skill: agents change a game's Steamworks store page (text, screenshots, trailers, capsules, tags) in a dedicated Chrome that stays logged in, so a person logs in once. Backs up every page before a change, saves drafts, and publishes only when the person asks. Needs Chrome or Edge and Playwright for Python (pip install playwright).",
+      "default": false,
+      "items": [
+        {
+          "kind": "copy",
+          "src": "files/tools/steamstore",
+          "dst": "tools/steamstore"
+        },
+        {
+          "kind": "copy",
+          "src": "skills-steam",
+          "dst": ".claude/skills"
+        },
+        {
+          "kind": "copy",
+          "src": "skills-steam",
+          "dst": ".agents/skills"
+        },
+        {
+          "kind": "copy",
+          "src": "skills-steam",
+          "dst": ".kilo/skills"
+        },
+        {
+          "kind": "copy",
+          "src": "skills-steam",
+          "dst": ".agent/skills"
+        }
+      ]
+    },
+    {
       "id": "mcp",
       "title": "Unity MCP setup",
       "description": "Registers the MCP for Unity server (http://127.0.0.1:8080/mcp) for Claude Code (.mcp.json) and Codex (.codex/config.toml). The fast_play tool and MCP auto-start compile in when com.coplaydev.unity-mcp is installed.",

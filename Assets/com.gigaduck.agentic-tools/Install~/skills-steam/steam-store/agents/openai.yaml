@@ -1,0 +1,4 @@
+interface:
+  display_name: "Steam Store"
+  short_description: "Update the game's Steam store page in Steamworks through a logged-in Chrome"
+  default_prompt: "Use $steam-store to make this change to the Steam store page: back up, change, save, verify, and ask before publishing."

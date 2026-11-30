@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.9.0 - 2026-11-30
+
+- New module **Steam store page** (`steam-store`, off by default): `tools/steamstore/steamstore.py` and the `steam-store` skill.
+  Steamworks has no API for store pages, so agents drive the partner site in a dedicated Chrome profile over its DevTools port.
+  The person logs in once (`setup`), and the login is kept for every later change and every project on the computer.
+  Commands: `status`, `open PAGE|URL` (shortcuts for every store editor tab, checked against a real account), `snapshot`
+  (fields, buttons and links as numbered refs, with their values), `read`, `fill`, `paste` (Steam's rich text About editor,
+  from BBCode), `select`, `check`, `click`, `upload`, `backup` (every field of the page, hidden languages too, as JSON),
+  `shot`, `eval`, `page add`, `close`. `click` and `eval` refuse Publish, Revert, release and submit without
+  `--allow-publish` (Revert Changes throws away all saved, unpublished work with no confirmation). The skill says what agents
+  never touch (passwords, price, release, builds, payments) and `references/steamworks-pages.md` maps the pages.
+
 ## 1.8.9 - 2026-11-20
 
 - Agent play attention no longer shakes or flips between two focus points. Turning is open loop: a virtual head eases toward
