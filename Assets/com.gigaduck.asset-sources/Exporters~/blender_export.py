@@ -1,8 +1,10 @@
 ﻿"""Export a confirmed Unity mesh set or embedded image from a saved Blender master."""
 import json
 import os
+import statistics
 import sys
 import bpy
+from mathutils import Matrix, Vector
 
 # Optional per-master export overrides live next to the master as <name>.assetsources.json:
 #   { "*": { "fbx": { "apply_unit_scale": false } }, "PlayerArm2.fbx": { "fbx": { ... } } }
@@ -73,6 +75,155 @@ def export_options(job):
     return {name: value for name, value in merged.items() if name not in _RESERVED_FBX}
 
 
+def pack_members(job, scene=None):
+    """Objects of a source pack (many Unity assets in one master) that carry this job's asset in `source_asset`."""
+    return [obj for obj in (scene or bpy.context.scene).objects
+            if obj.type == "MESH" and job.get("assetPath") and obj.get("source_asset") == job["assetPath"]]
+
+
+def _pack_centre():
+    """The whole-layout shift a pack applied after each member's `layout_offset`; the median survives moved members."""
+    shifts = [Matrix([obj["export_matrix"][i:i + 4] for i in range(0, 16, 4)]).translation
+              + Vector(obj["layout_offset"]) - obj.matrix_world.translation
+              for obj in bpy.data.objects if "export_matrix" in obj and "layout_offset" in obj]
+    return Vector(tuple(statistics.median(shift[axis] for shift in shifts) for axis in range(3)))
+
+
+def _fbx_target(path):
+    """Axis/unit options and per-node material names of the Unity file being replaced. Writing other axes would rotate
+    or rescale it, and a pack's recorded material names carry Blender's .001 suffixes, which break Unity remaps."""
+    from io_scene_fbx import parse_fbx
+    settings, names, materials = {}, {}, {}
+    elements = {item.id: item for item in parse_fbx.parse(path)[0].elems}
+    for block in elements[b"GlobalSettings"].elems:
+        if block.id in (b"Properties70", b"Properties"):
+            settings = {entry.props[0].decode(errors="replace"): entry.props[4]
+                        for entry in block.elems if len(entry.props) > 4}
+    for item in elements[b"Objects"].elems:
+        if item.id in (b"Model", b"Material"):
+            names[item.props[0]] = (item.id, item.props[1].split(b"\x00")[0].decode(errors="replace"))
+            if item.id == b"Model":
+                materials[names[item.props[0]][1]] = []
+    for link in elements[b"Connections"].elems:
+        child, parent = names.get(link.props[1]), names.get(link.props[2])
+        if child and parent and child[0] == b"Material" and parent[0] == b"Model":
+            materials[parent[1]].append(child[1])
+    axes = {0: "X", 1: "Y", 2: "Z"}
+    up = axes.get(settings.get("UpAxis", 1), "Y")
+    front = axes.get(settings.get("FrontAxis", 2), "Z")
+    centimetres = abs(float(settings.get("UnitScaleFactor", 100.0)) - 100.0) < 1e-3
+    # Blender's axis_forward is the opposite of the FrontAxisSign it writes.
+    options = dict(axis_up=("-" if settings.get("UpAxisSign", 1) < 0 else "") + up,
+                   axis_forward=("-" if settings.get("FrontAxisSign", 1) > 0 else "") + front,
+                   apply_unit_scale=centimetres,
+                   apply_scale_options="FBX_SCALE_ALL" if centimetres else "FBX_SCALE_NONE")
+    return options, materials
+
+
+def _pack_world(obj, centre):
+    """The object's matrix with the pack layout undone, keeping whatever the artist changed since."""
+    if "layout_offset" not in obj:
+        return Matrix.Translation(centre) @ obj.matrix_world
+    shift = Vector(obj["layout_offset"]) - centre
+    world = Matrix.Translation(-shift) @ obj.matrix_world
+    original = Matrix([obj["export_matrix"][i:i + 4] for i in range(0, 16, 4)]).translation
+    # Some parented members were laid out with the shift applied twice (once through the parent).
+    if obj.parent and (world.translation - original - shift).length < 1e-3:
+        world = Matrix.Translation(-shift) @ world
+    return world
+
+
+def _export_pack(job, members):
+    """Write one asset out of a pack: copies get their original names, placement, UVs and material slots back.
+    The pack's own objects are only renamed for the duration (export() restores the names)."""
+    if os.path.splitext(job["output"])[1].lower() != ".fbx":
+        raise ValueError("Source packs export FBX targets only")
+    if any(obj.find_armature() for obj in members):
+        raise ValueError("A rigged mesh in a source pack needs its own animation master")
+    missing = set(job["meshes"]) - {obj.get("source_mesh") for obj in members}
+    if missing:
+        raise ValueError("The source pack no longer holds every mesh of this asset: " + ", ".join(sorted(missing)))
+    sources = list(members)
+    for obj in members:
+        parent = obj.parent
+        while parent and parent not in sources:
+            sources.append(parent)
+            parent = parent.parent
+    sources.sort(key=lambda obj: len(_ancestors(obj)))
+    centre = _pack_centre()
+    worlds = {obj: _pack_world(obj, centre) for obj in sources}
+    convention, target_materials = _fbx_target(job["target"])
+    names = {obj: (obj.get("source_object", obj.name), obj.get("source_mesh")) for obj in sources}
+    kept = [names[obj][0] for obj in sources]
+    if len(kept) != len(set(kept)):
+        raise ValueError("Two pack objects claim the same Unity node (a separated mesh?); join them before saving")
+    dropped = set(target_materials) - set(kept)
+    if dropped:
+        raise ValueError("Not exported, the source pack lacks these nodes of the Unity file: " + ", ".join(sorted(dropped)))
+    wanted = {name for pair in names.values() for name in pair if name}
+    for index, block in enumerate(list(bpy.data.objects) + list(bpy.data.meshes)):
+        if block.name in wanted:
+            block.name = "__pack_" + str(index)
+
+    copies, materials, renamed = {}, [], []
+    try:
+        for obj in sources:
+            copy = obj.copy()
+            if obj.type == "MESH":
+                copy.data = obj.data.copy()
+                copy.data.name = names[obj][1] or names[obj][0]
+                atlas = copy.data.uv_layers.get("AtlasUV")
+                if atlas:
+                    copy.data.uv_layers.remove(atlas)
+                index = copy.data.attributes.get("source_material_index")
+                if index:
+                    slots = target_materials.get(names[obj][0])
+                    if slots is None:
+                        slots = json.loads(obj.get("source_material_names", "[]"))
+                    indices = [value.value for value in index.data]
+                    copy.data.materials.clear()
+                    for slot in range(max(len(slots), max(indices, default=0) + 1) if slots else 0):
+                        name = slots[slot] if slot < len(slots) else "Material_" + str(slot)
+                        existing = bpy.data.materials.get(name)
+                        if existing not in materials:
+                            if existing:
+                                renamed.append((existing, name))
+                                existing.name = "__pack_material"
+                            existing = bpy.data.materials.new(name)
+                            materials.append(existing)
+                        copy.data.materials.append(existing)
+                    copy.data.polygons.foreach_set("material_index", indices)
+            bpy.context.scene.collection.objects.link(copy)
+            copy.name = names[obj][0]
+            copy.parent = copies.get(obj.parent)
+            copy.matrix_parent_inverse.identity()
+            copy.matrix_world = worlds[obj]
+            bpy.context.view_layer.update()
+            copies[obj] = copy
+        bpy.ops.object.select_all(action="DESELECT")
+        for copy in copies.values():
+            copy.hide_set(False)
+            copy.select_set(True)
+        options = dict(object_types={"MESH", "EMPTY"}, mesh_smooth_type="EDGE", add_leaf_bones=False,
+                       path_mode="STRIP", bake_space_transform=False, bake_anim=False, **convention)
+        options.update(export_options(job))
+        bpy.ops.export_scene.fbx(filepath=job["output"], use_selection=True, **options)
+    finally:
+        for copy in copies.values():
+            data = copy.data
+            bpy.data.objects.remove(copy)
+            if data and not data.users:
+                bpy.data.meshes.remove(data)
+        for material in materials:
+            bpy.data.materials.remove(material)
+        for material, name in renamed:
+            material.name = name
+
+
+def _ancestors(obj):
+    return [] if not obj.parent else [obj.parent] + _ancestors(obj.parent)
+
+
 def mesh_objects(job, scene=None):
     objects = [obj for obj in (scene or bpy.context.scene).objects if obj.type == "MESH"]
     names = set(job["meshes"])
@@ -140,10 +291,14 @@ def _export(job):
             bpy.data.images.remove(image)
         return
 
-    names = set(job["meshes"])
-    meshes = mesh_objects(job)
     if bpy.context.object and bpy.context.object.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
+    members = pack_members(job)
+    if members:
+        _export_pack(job, members)
+        return
+    names = set(job["meshes"])
+    meshes = mesh_objects(job)
     bpy.ops.object.select_all(action="DESELECT")
     for obj in meshes:
         obj.hide_viewport = False

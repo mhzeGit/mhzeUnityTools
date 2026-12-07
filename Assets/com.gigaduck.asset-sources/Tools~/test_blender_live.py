@@ -11,6 +11,7 @@ import sys
 
 import bmesh
 import bpy
+from mathutils import Vector
 
 
 def unit_scale_factor(fbx):
@@ -101,6 +102,38 @@ def check_rig(folder, live_type):
     config.unlink()
     assert link.tick() is None and not session.exists()
     assert link.saved not in bpy.app.handlers.save_post
+
+
+def check_pack(folder, export):
+    """A pack member (renamed, moved apart, atlas UVs and material) exports as its original Unity asset."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.mesh.primitive_cube_add(location=(1, 2, 3))
+    cube = bpy.context.object
+    cube.name = cube.data.name = "Crate"
+    cube.data.materials.append(bpy.data.materials.new("Wood"))
+    target, output = folder / "Crate.fbx", folder / "Crate-from-pack.fbx"
+    job = dict(source=str(folder / "Pack.blend"), assetPath="Assets/Crate.fbx", target=str(target), meshes=["Crate"])
+    export(dict(job, output=str(target)))
+    bpy.context.view_layer.update()
+    cube["source_asset"], cube["source_object"], cube["source_mesh"] = job["assetPath"], "Crate", "Crate"
+    cube["export_matrix"] = [value for row in cube.matrix_world for value in row]
+    cube["layout_offset"] = [10, 0, 0]
+    cube["source_material_names"] = json.dumps(["Wood.001"])
+    cube.data.attributes.new("source_material_index", "INT", "FACE")
+    cube.location.x += 10
+    cube.name = "a00_p000"
+    cube.data.materials[0] = bpy.data.materials.new("Pack_Atlas")
+    cube.data.uv_layers.new(name="AtlasUV")
+    bpy.context.view_layer.update()
+    export(dict(job, output=str(output)))
+    assert (cube.name, cube.location.x, len(bpy.data.objects)) == ("a00_p000", 11, 1), "The pack was left changed"
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.fbx(filepath=str(output))
+    result, = bpy.context.scene.objects
+    assert result.name == "Crate" and (result.matrix_world.translation - Vector((1, 2, 3))).length < 1e-4, result
+    assert [material.name for material in result.data.materials] == ["Wood"], "Material names must match the Unity file"
+    assert "AtlasUV" not in result.data.uv_layers
 
 
 def main(folder):
@@ -210,6 +243,7 @@ def main(folder):
     assert len(imported) == 1 and imported[0].data.name == "LiveCube", "Renames changed Unity's mesh identity"
 
     check_rig(folder, live_type)
+    check_pack(folder, export)
     print("ASSET_SOURCES_BLENDER_TESTS_PASSED")
 
 

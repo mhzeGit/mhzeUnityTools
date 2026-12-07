@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.0
+
+- Fix live sync from source packs (one `.blend` holding many Unity assets), which failed with "mesh names do not uniquely identify this master's objects". Objects tagged `source_asset` export as their original FBX: names, placement, hierarchy, UVs and material slot names restored, axes and units taken from the file being replaced. The export is refused, with the node names, when the pack cannot rebuild every node of that file.
+
 ## 1.7.1
 
 - Show the Audacity application icon on linked `.aup3` Project rows, like Blender and Graphmat (bundled 32-pixel RGBA icon, covered by the artwork tests).
