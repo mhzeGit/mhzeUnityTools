@@ -136,6 +136,59 @@ def check_pack(folder, export):
     assert "AtlasUV" not in result.data.uv_layers
 
 
+def check_mirror(folder, export):
+    """A mirror master writes its whole FBX back: parented and added objects, take names, no setup in the master."""
+    make = runpy.run_path(str(Path(__file__).with_name("make_mirror.py")))["build"]
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.mesh.primitive_cube_add(location=(1, 0, 0))
+    body = bpy.context.object
+    body.name = body.data.name = "Body"
+    bpy.ops.mesh.primitive_cube_add(size=.2, location=(1, 0, 2))
+    lid = bpy.context.object
+    lid.name = lid.data.name = "Lid"
+    lid.parent = body
+    lid.keyframe_insert("location", frame=1)
+    lid.location.z += 1
+    lid.keyframe_insert("location", frame=10)
+    target, master, output = folder / "Box.fbx", folder / "Box-mirror.blend", folder / "Box-from-mirror.fbx"
+    master.unlink(missing_ok=True)
+    bpy.ops.export_scene.fbx(filepath=str(target), bake_anim_use_all_actions=False, bake_anim_use_nla_strips=False)
+    make(str(target), str(master))
+    bpy.ops.wm.open_mainfile(filepath=str(master))
+    export(dict(source=str(master), assetPath="Assets/Box.fbx", target=str(target), output=str(output), meshes=["Body", "Lid"]))
+    take_names = runpy.run_path(str(Path(__file__).with_name("make_mirror.py")))["take_names"]
+    assert take_names(str(output)) == take_names(str(target)), (take_names(str(output)), take_names(str(target)))
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.fbx(filepath=str(output), use_anim=False)
+    objects = bpy.context.scene.objects
+    assert sorted(o.name for o in objects) == ["Body", "Lid"] and objects["Lid"].parent == objects["Body"]
+
+
+def check_names(folder, export):
+    """An object name beats another object's datablock name; a mesh in an excluded collection still exports."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    hidden = bpy.data.collections.new("Hidden")
+    bpy.context.scene.collection.children.link(hidden)
+    for name, data, collection in (("Cube.001", "A", hidden), ("Other", "Cube.001", bpy.context.scene.collection)):
+        collection.objects.link(bpy.data.objects.new(name, bpy.data.meshes.new(data)))
+    bpy.data.objects["Cube.001"].data.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    bpy.context.view_layer.layer_collection.children["Hidden"].exclude = True
+    output = folder / "Named.fbx"
+    export(dict(assetPath="Assets/Named.fbx", target=str(output), output=str(output), meshes=["Cube.001"]))
+    assert "Cube.001" not in bpy.context.view_layer.objects and not bpy.context.scene.collection.objects.get("Cube.001")
+    assert b"Other" not in output.read_bytes()
+    master = folder / "Refused.blend"
+    master.with_suffix(".assetsources.json").write_text(json.dumps({"refused.fbx": {"refuse": "two nodes share a name"}}), encoding="utf-8")
+    refused = folder / "Refused.fbx"
+    refused.unlink(missing_ok=True)
+    try:
+        export(dict(source=str(master), assetPath="Assets/Refused.fbx", target=str(refused), output=str(refused), meshes=["Cube.001"]))
+        raise AssertionError("A refused target was exported")
+    except ValueError:
+        pass
+    assert not refused.exists()
+
+
 def main(folder):
     folder.mkdir(parents=True, exist_ok=True)
     exporter = Path(__file__).parents[1] / "Exporters~"
@@ -244,6 +297,8 @@ def main(folder):
 
     check_rig(folder, live_type)
     check_pack(folder, export)
+    check_mirror(folder, export)
+    check_names(folder, export)
     print("ASSET_SOURCES_BLENDER_TESTS_PASSED")
 
 

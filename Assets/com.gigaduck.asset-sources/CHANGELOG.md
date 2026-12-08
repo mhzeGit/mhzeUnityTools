@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.9.0
+
+- Mirror masters: `Tools~/make_mirror.py` makes a Blender master from a Unity FBX that has no editable source; the exporter writes that whole scene back with the FBX's axes and units, one take per NLA strip.
+- A sidecar entry `"<target>.fbx": { "refuse": "<reason>" }` stops a master from ever overwriting a file it cannot reproduce.
+- A master holding a single rig and no matching mesh can update an animation-only FBX.
+- Fix "Ambiguous Blender mesh" when another object's datablock carried the wanted name (the object name now wins), and "cannot be selected because it is not in View Layer" for meshes in excluded collections.
+
 ## 1.8.0
 
 - Fix live sync from source packs (one `.blend` holding many Unity assets), which failed with "mesh names do not uniquely identify this master's objects". Objects tagged `source_asset` export as their original FBX: names, placement, hierarchy, UVs and material slot names restored, axes and units taken from the file being replaced. The export is refused, with the node names, when the pack cannot rebuild every node of that file.

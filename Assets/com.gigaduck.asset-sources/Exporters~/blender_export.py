@@ -61,7 +61,8 @@ def restore_pose_state(state):
 
 
 def export_options(job):
-    """The FBX keyword overrides a master's sidecar file declares for this job's Unity target."""
+    """The FBX keyword overrides a master's sidecar file declares for this job's Unity target. A "refuse" entry (the
+    reason) marks a target this master must never overwrite, because it cannot reproduce it."""
     path = os.path.splitext(job["source"])[0] + OPTIONS_SUFFIX if job.get("source") else ""
     if not path or not os.path.exists(path):
         return {}
@@ -71,6 +72,8 @@ def export_options(job):
     target = os.path.basename(job["target"]).casefold()
     for key, section in data.items():
         if key == "*" or key.casefold() == target:
+            if section.get("refuse"):
+                raise ValueError("Not exported: " + section["refuse"])
             merged.update(section.get("fbx", {}))
     return {name: value for name, value in merged.items() if name not in _RESERVED_FBX}
 
@@ -224,21 +227,41 @@ def _ancestors(obj):
     return [] if not obj.parent else [obj.parent] + _ancestors(obj.parent)
 
 
+def _export_mirror(job):
+    """A master that holds exactly one Unity FBX (scene property `unity_mirror`): write the whole scene back with that
+    file's axes and units, so anything added to the scene is published too. Each NLA strip is one take, by its name."""
+    objects = list(bpy.context.view_layer.objects)
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in objects:
+        obj.hide_viewport = False
+        obj.hide_select = False
+        obj.hide_set(False)
+        obj.select_set(True)
+    convention, _ = _fbx_target(job["target"])
+    animated = any(obj.animation_data for obj in objects)
+    options = dict(object_types={"MESH", "ARMATURE", "EMPTY", "LIGHT", "CAMERA"}, add_leaf_bones=False,
+                   mesh_smooth_type="EDGE", path_mode="STRIP", bake_space_transform=False, bake_anim=animated,
+                   bake_anim_use_nla_strips=True, bake_anim_use_all_actions=False, **convention)
+    options.update(export_options(job))
+    bpy.ops.export_scene.fbx(filepath=job["output"], use_selection=True, **options)
+
+
 def mesh_objects(job, scene=None):
     objects = [obj for obj in (scene or bpy.context.scene).objects if obj.type == "MESH"]
     names = set(job["meshes"])
     # A confirmed one-mesh source/target pair remains unambiguous after a rename.
     if len(names) == 1 and len(objects) == 1:
         return objects
-    meshes = [obj for obj in objects if obj.name in names or obj.data.name in names]
-    found = {name for name in names if any(obj.name == name or obj.data.name == name for obj in meshes)}
-    if not names or found != names:
-        raise ValueError("Linked export mesh names do not uniquely identify this master's objects: "
-                         + ", ".join(sorted(names - found)))
-    for name in names:
-        if sum(obj.name == name or obj.data.name == name for obj in meshes) != 1:
+    # Unity names a mesh after its FBX node, so an object name wins over another object's datablock name.
+    matches = {name: [obj for obj in objects if obj.name == name] or [obj for obj in objects if obj.data.name == name]
+               for name in names}
+    missing = sorted(name for name, found in matches.items() if not found)
+    if not names or missing:
+        raise ValueError("Linked export mesh names do not uniquely identify this master's objects: " + ", ".join(missing))
+    for name, found in matches.items():
+        if len(found) != 1:
             raise ValueError("Ambiguous Blender mesh: " + name)
-    return meshes
+    return list(dict.fromkeys(found[0] for found in matches.values()))
 
 
 def export(job):
@@ -250,9 +273,15 @@ def export(job):
     subframe = bpy.context.scene.frame_subframe
     mesh_names = [(mesh, mesh.name) for mesh in bpy.data.meshes]
     pose_state = capture_pose_state()
+    # A mesh in an excluded collection cannot be selected; show it to the view layer for this export only.
+    excluded = [obj for obj in bpy.context.scene.objects if obj.name not in bpy.context.view_layer.objects]
+    for obj in excluded:
+        bpy.context.scene.collection.objects.link(obj)
     try:
         _export(job)
     finally:
+        for obj in excluded:
+            bpy.context.scene.collection.objects.unlink(obj)
         for mesh, name in mesh_names:
             mesh.name = name
         if bpy.context.object and bpy.context.object.mode != "OBJECT":
@@ -291,14 +320,20 @@ def _export(job):
             bpy.data.images.remove(image)
         return
 
+    export_options(job)  # raises for a refused target before anything is selected or written
     if bpy.context.object and bpy.context.object.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
+    if extension == ".fbx" and bpy.context.scene.get("unity_mirror"):
+        _export_mirror(job)
+        return
     members = pack_members(job)
     if members:
         _export_pack(job, members)
         return
     names = set(job["meshes"])
-    meshes = mesh_objects(job)
+    # An animation-only FBX has no mesh to identify it by: publish the master's single rig.
+    rigs = [] if names else [obj for obj in bpy.context.view_layer.objects if obj.type == "ARMATURE"]
+    meshes = rigs if len(rigs) == 1 else mesh_objects(job)
     bpy.ops.object.select_all(action="DESELECT")
     for obj in meshes:
         obj.hide_viewport = False
@@ -325,9 +360,12 @@ def _export(job):
     bpy.context.view_layer.objects.active = meshes[0]
     if len(names) == 1 and len(meshes) == 1:
         # Retain Unity's mesh subasset identity without renaming the editable master.
-        meshes[0].name = meshes[0].data.name = next(iter(names))
-        if meshes[0].name not in names or meshes[0].data.name not in names:
-            raise ValueError("Unity mesh name is already used by another Blender object or datablock")
+        name = next(iter(names))
+        meshes[0].name = name
+        if bpy.data.meshes.get(name) is None:
+            meshes[0].data.name = name
+        if meshes[0].name != name:  # Unity names the mesh after the node, so the object name is what must match.
+            raise ValueError("Unity mesh name is already used by another Blender object")
     if extension == ".fbx":
         animated = any(obj.type == "ARMATURE" or obj.animation_data for obj in bpy.context.selected_objects)
         options = dict(object_types={"MESH", "ARMATURE", "EMPTY"}, add_leaf_bones=False, axis_forward="-Z", axis_up="Y",

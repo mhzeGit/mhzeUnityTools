@@ -39,6 +39,8 @@ Opening a source through the package (window button, context menu or `AssetSourc
 
 **Per-master export options.** A sidecar next to the master, `<master name>.assetsources.json`, overrides the FBX exporter for its Unity targets. Keys are the target file name (any case) or `"*"`; `"fbx"` holds `bpy.ops.export_scene.fbx` keyword arguments. For example a rig whose prefab expects metre units:
 
+An entry can instead hold `"refuse": "<reason>"`: that target is never overwritten from this master, and saving reports the reason.
+
 ```json
 { "PlayerArm2.fbx": { "fbx": { "apply_unit_scale": false, "bake_anim_use_all_actions": true } } }
 ```
@@ -66,6 +68,7 @@ For a confirmed link with exactly one mesh in both the Blender scene and Unity t
 | --- | --- | --- |
 | Blender `.blend` | `.fbx`, `.obj`, `.glb` | Exports the confirmed mesh names, using `-Z` forward / `Y` up axes. Static FBX exports bake the axis conversion into geometry and store units in FBX metadata so direct mesh references stay upright at metre scale. Rigged/animated FBX exports retain their hierarchy conversion because Blender's experimental transform baking does not support them reliably. Custom export recipes still need their own pipeline. |
 | Blender source pack | `.fbx` | One master holding many assets: each object carries the custom properties `source_asset` (Unity asset path), `source_object` (FBX node name), `source_mesh`, `export_matrix` and `layout_offset` (its original and laid-out placement), plus optionally `source_material_names` with a `source_material_index` face attribute. Only that asset's objects are exported, under their original names and placement, without the `AtlasUV` layer, using the material names, axes and units of the FBX being replaced. A new part must be joined into a tagged object. Refused when the pack lacks a node the FBX has (for example collision hulls or lights), or for rigged meshes. |
+| Blender mirror master | `.fbx` | One master per asset, for an FBX with no editable source: `blender --background --factory-startup --python "<package>/Tools~/make_mirror.py" -- <Unity.fbx> <new.blend>`, then link it. The whole scene is exported (added objects included) with the replaced file's axes and units; each NLA strip is one take, named after the strip. An animation master whose rig has no matching mesh updates an animation-only FBX. |
 | Blender `.blend` | image | Exports the embedded image whose name matches the Unity asset. |
 | Graphmat `.gmat` | `.png` | Exports the channel implied by the texture name; refuses packed or ambiguous names. Automatic normal export requires an OpenGL normal convention. |
 | Painter `.spp` | `.png` | Requires the master to be the open project with a single texture set, and Painter launched with remote scripting (the package adds the switch). |
