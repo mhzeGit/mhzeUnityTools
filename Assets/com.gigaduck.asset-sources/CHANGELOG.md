@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.0
+
+- Export recipes: a sidecar can publish one file out of a master that holds more (a kit, a rig with many clips): `objects`, `mesh`, `rename`, `origin`, `empties`, `actions`, `nla`, `own_meshes`, `sort_faces`, `no_materials`. A recipe runs in a background Blender on the saved master, so the open session is never changed.
+- Source packs keep the collision hulls (`UCX_`) of the file being replaced, and a repeated material slot name is one slot.
+
 ## 1.9.1
 
 - Mirror masters keep animation exactly: no key simplification (a pose held for a whole take was lost), bones are not connected (a connected bone ignored its location keys), strips start at file time 0, and a repeated material no longer adds a submesh.

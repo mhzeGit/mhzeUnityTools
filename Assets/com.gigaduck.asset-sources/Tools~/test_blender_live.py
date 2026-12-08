@@ -113,7 +113,12 @@ def check_pack(folder, export):
     cube.data.materials.append(bpy.data.materials.new("Wood"))
     target, output = folder / "Crate.fbx", folder / "Crate-from-pack.fbx"
     job = dict(source=str(folder / "Pack.blend"), assetPath="Assets/Crate.fbx", target=str(target), meshes=["Crate"])
-    export(dict(job, output=str(target)))
+    bpy.ops.mesh.primitive_cube_add(size=3, location=(1, 2, 3))
+    hull = bpy.context.object
+    hull.name = hull.data.name = "UCX_Crate_00"
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.export_scene.fbx(filepath=str(target))
+    bpy.data.objects.remove(hull)
     bpy.context.view_layer.update()
     cube["source_asset"], cube["source_object"], cube["source_mesh"] = job["assetPath"], "Crate", "Crate"
     cube["export_matrix"] = [value for row in cube.matrix_world for value in row]
@@ -130,7 +135,8 @@ def check_pack(folder, export):
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.fbx(filepath=str(output))
-    result, = bpy.context.scene.objects
+    assert sorted(o.name for o in bpy.context.scene.objects) == ["Crate", "UCX_Crate_00"], "The collision hull was lost"
+    result = bpy.context.scene.objects["Crate"]
     assert result.name == "Crate" and (result.matrix_world.translation - Vector((1, 2, 3))).length < 1e-4, result
     assert [material.name for material in result.data.materials] == ["Wood"], "Material names must match the Unity file"
     assert "AtlasUV" not in result.data.uv_layers
@@ -162,6 +168,25 @@ def check_mirror(folder, export):
     bpy.ops.import_scene.fbx(filepath=str(output), use_anim=False)
     objects = bpy.context.scene.objects
     assert sorted(o.name for o in objects) == ["Body", "Lid"] and objects["Lid"].parent == objects["Body"]
+
+
+def check_recipe(folder, export):
+    """A master holding more than one file: the sidecar says what to publish, and the saved master stays as it was."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    for name, x in (("Kit_Door", 3), ("Kit_Wall", 6)):
+        bpy.ops.mesh.primitive_cube_add(location=(x, 0, 0))
+        bpy.context.object.name = bpy.context.object.data.name = name
+    master, output = folder / "Kit.blend", folder / "Door.fbx"
+    bpy.ops.wm.save_as_mainfile(filepath=str(master))
+    saved = hashlib.sha256(master.read_bytes()).hexdigest()
+    recipe = {"door.fbx": {"objects": ["Kit_Door"], "rename": {"Kit_Door": "Door"}, "origin": True}}
+    master.with_suffix(".assetsources.json").write_text(json.dumps(recipe), encoding="utf-8")
+    export(dict(source=str(master), assetPath="Assets/Door.fbx", target=str(output), output=str(output), meshes=["Door"]))
+    assert bpy.data.objects["Kit_Door"].location.x == 3 and hashlib.sha256(master.read_bytes()).hexdigest() == saved
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.fbx(filepath=str(output))
+    result, = bpy.context.scene.objects
+    assert result.name == "Door" and result.matrix_world.translation.length < 1e-4, result
 
 
 def check_names(folder, export):
@@ -298,6 +323,7 @@ def main(folder):
     check_rig(folder, live_type)
     check_pack(folder, export)
     check_mirror(folder, export)
+    check_recipe(folder, export)
     check_names(folder, export)
     print("ASSET_SOURCES_BLENDER_TESTS_PASSED")
 

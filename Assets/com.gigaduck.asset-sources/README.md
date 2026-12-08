@@ -47,6 +47,25 @@ An entry can instead hold `"refuse": "<reason>"`: that target is never overwritt
 
 `apply_unit_scale: false` also drops the default `FBX_SCALE_UNITS` option, which would otherwise force centimetre units. Empty objects parented to an exported armature (for example a bone-attached contact or socket marker) are exported with it so Unity can find them by name. **Open Blender Source** in the context menu and **Open + Live Link** in the window explicitly enable the selected connection before opening. The generic **Open Source...** menu and `AssetSources.Open` continue to respect navigation-only links. Automation can call `AssetSources.OpenWithLiveLink(assetPath, sourceId)` for the explicit enable-and-connect action.
 
+**Export recipes.** When a master holds more than one Unity file (a kit, a rig with many clips), the same entry says what to publish. A recipe export uses Blender's FBX defaults plus `"fbx"`, and runs in a background Blender on the saved master, so the open session is never changed.
+
+| Key | Publishes |
+| --- | --- |
+| `"objects": [...]` | only these objects (default: every object of an exported type) |
+| `"mesh": "<datablock>"` | that mesh datablock, as a new object at the origin |
+| `"rename": {"old": "new"}` | an object and its mesh under the Unity node name |
+| `"origin": true` | the root objects at the world origin, unrotated, scale kept |
+| `"empties": [...]` | these extra empties (a clip file's anchor node) |
+| `"actions": [...]` | only these actions, the first one assigned to the rig; `[]` is the rest pose |
+| `"nla": true` | one NLA strip per action, so each take is named after its action |
+| `"own_meshes": [...]` | those objects with their own mesh, named after the object |
+| `"sort_faces": [materials]` | faces in this material order, which is Unity's submesh order |
+| `"no_materials": true` | meshes without material slots |
+
+```json
+{ "Door.fbx": { "objects": ["Kit_Door"], "rename": { "Kit_Door": "Door" }, "origin": true } }
+```
+
 The package launches Blender with its bundled Python bridge; no add-on installation or network listener is needed. Reopen the source through the package once after upgrading: a Blender instance opened before this version has no bridge. An already connected source reuses its session. The bridge never saves the `.blend` and restores selection, active object, visibility, timeline frame, un-keyed poses and Edit Mode after exporting. Changing to another Blender file disconnects that session. **Stop Live Links** disconnects without closing Blender; reopen through the package to reconnect. Unity script reloads preserve the connection.
 
 Saving a master in Blender, Graphmat, Painter or Photoshop still queues a background export for other supported targets. Blender embedded-image targets currently use this save-based path. A disconnected Blender mesh link also retains the save-based fallback. The source picker stays responsive: the Unity editor does not wait for native background exporters.
@@ -66,8 +85,8 @@ For a confirmed link with exactly one mesh in both the Blender scene and Unity t
 
 | Master | Unity target | Notes |
 | --- | --- | --- |
-| Blender `.blend` | `.fbx`, `.obj`, `.glb` | Exports the confirmed mesh names, using `-Z` forward / `Y` up axes. Static FBX exports bake the axis conversion into geometry and store units in FBX metadata so direct mesh references stay upright at metre scale. Rigged/animated FBX exports retain their hierarchy conversion because Blender's experimental transform baking does not support them reliably. Custom export recipes still need their own pipeline. |
-| Blender source pack | `.fbx` | One master holding many assets: each object carries the custom properties `source_asset` (Unity asset path), `source_object` (FBX node name), `source_mesh`, `export_matrix` and `layout_offset` (its original and laid-out placement), plus optionally `source_material_names` with a `source_material_index` face attribute. Only that asset's objects are exported, under their original names and placement, without the `AtlasUV` layer, using the material names, axes and units of the FBX being replaced. A new part must be joined into a tagged object. Refused when the pack lacks a node the FBX has (for example collision hulls or lights), or for rigged meshes. |
+| Blender `.blend` | `.fbx`, `.obj`, `.glb` | Exports the confirmed mesh names, using `-Z` forward / `Y` up axes. Static FBX exports bake the axis conversion into geometry and store units in FBX metadata so direct mesh references stay upright at metre scale. Rigged/animated FBX exports retain their hierarchy conversion because Blender's experimental transform baking does not support them reliably. A master holding more than that file needs an export recipe (above). |
+| Blender source pack | `.fbx` | One master holding many assets: each object carries the custom properties `source_asset` (Unity asset path), `source_object` (FBX node name), `source_mesh`, `export_matrix` and `layout_offset` (its original and laid-out placement), plus optionally `source_material_names` with a `source_material_index` face attribute. Only that asset's objects are exported, under their original names and placement, without the `AtlasUV` layer, using the material names, axes and units of the FBX being replaced. A new part must be joined into a tagged object. Collision hulls (`UCX_`) the pack never stored are carried over from the FBX being replaced. Refused when the pack lacks any other node the FBX has (for example lights), or for rigged meshes. |
 | Blender mirror master | `.fbx` | One master per asset, for an FBX with no editable source: `blender --background --factory-startup --python "<package>/Tools~/make_mirror.py" -- <Unity.fbx> <new.blend>`, then link it. The whole scene is exported (added objects included) with the replaced file's axes and units; each NLA strip is one take, named after the strip. An animation master whose rig has no matching mesh updates an animation-only FBX. |
 | Blender `.blend` | image | Exports the embedded image whose name matches the Unity asset. |
 | Graphmat `.gmat` | `.png` | Exports the channel implied by the texture name; refuses packed or ambiguous names. Automatic normal export requires an OpenGL normal convention. |

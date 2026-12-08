@@ -2,15 +2,20 @@
 import json
 import os
 import statistics
+import subprocess
 import sys
+import tempfile
+import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
 # Optional per-master export overrides live next to the master as <name>.assetsources.json:
 #   { "*": { "fbx": { "apply_unit_scale": false } }, "PlayerArm2.fbx": { "fbx": { ... } } }
 # Keys are Unity target file names (case-insensitive) or "*"; "fbx" holds bpy.ops.export_scene.fbx keyword arguments.
+# A master holding more than that file (a kit, a rig with many clips) also says what to publish; see _export_recipe.
 OPTIONS_SUFFIX = ".assetsources.json"
 _RESERVED_FBX = {"filepath", "use_selection", "check_existing"}
+_RECIPE_KEYS = ("objects", "mesh", "rename", "origin", "empties", "actions", "nla", "own_meshes", "sort_faces", "no_materials")
 _TRANSFORM_PROPS = ("rotation_mode", "location", "rotation_euler", "rotation_quaternion", "rotation_axis_angle", "scale")
 
 
@@ -60,9 +65,11 @@ def restore_pose_state(state):
             block.value = value
 
 
-def export_options(job):
-    """The FBX keyword overrides a master's sidecar file declares for this job's Unity target. A "refuse" entry (the
-    reason) marks a target this master must never overwrite, because it cannot reproduce it."""
+def _sidecar(job):
+    """The merged sidecar entry ("*" then the target's own) of a job. A "refuse" entry (the reason) marks a target this
+    master must never overwrite, because it cannot reproduce it."""
+    if "settings" in job:
+        return job["settings"]
     path = os.path.splitext(job["source"])[0] + OPTIONS_SUFFIX if job.get("source") else ""
     if not path or not os.path.exists(path):
         return {}
@@ -70,12 +77,150 @@ def export_options(job):
         data = json.load(stream)
     merged = {}
     target = os.path.basename(job["target"]).casefold()
-    for key, section in data.items():
+    for key, section in sorted(data.items(), key=lambda item: item[0] != "*"):
         if key == "*" or key.casefold() == target:
             if section.get("refuse"):
                 raise ValueError("Not exported: " + section["refuse"])
-            merged.update(section.get("fbx", {}))
-    return {name: value for name, value in merged.items() if name not in _RESERVED_FBX}
+            merged.update({name: value for name, value in section.items() if name != "fbx"})
+            merged["fbx"] = dict(merged.get("fbx", {}), **section.get("fbx", {}))
+    return merged
+
+
+def export_options(job):
+    """The FBX keyword overrides a master's sidecar file declares for this job's Unity target."""
+    options = {name: value for name, value in _sidecar(job).get("fbx", {}).items() if name not in _RESERVED_FBX}
+    if "object_types" in options:
+        options["object_types"] = set(options["object_types"])
+    return options
+
+
+def _export_recipe(job, recipe):
+    """Publish exactly what the sidecar names, with Blender's own FBX defaults plus its "fbx" arguments. This edits the
+    loaded file, so it only ever runs in a throwaway background copy (_isolate).
+    "actions": publish only these actions (the first one is assigned to the rig); [] publishes the rest pose
+    "empties": create these empties (a clip file's anchor node)
+    "mesh": publish this mesh datablock at the origin, as a new object of the same name
+    "objects": publish these objects (default: every object of an exported type)
+    "rename": {object: published name}
+    "origin": move the published root objects to the world origin, unrotated
+    "nla": give each action its own NLA strip, so a take is named after the action alone
+    "own_meshes": give these objects their own mesh, named after the object (Unity's mesh sub-asset)
+    "sort_faces": material names; faces are ordered like this list, which is the order of Unity's submeshes
+    "no_materials": publish the meshes without material slots (the Unity file has none)"""
+    scene = bpy.context.scene
+    options = export_options(job)
+    actions = recipe.get("actions")
+    if actions == []:  # a model without clips: publish the rest pose, whatever the master is posed or animating
+        for rig in [obj for obj in scene.objects if obj.type == "ARMATURE"]:
+            rig.animation_data_clear()
+            for bone in rig.pose.bones:
+                bone.matrix_basis.identity()
+    elif actions:
+        missing = sorted(set(actions) - {action.name for action in bpy.data.actions})
+        if missing:
+            raise ValueError("The master no longer has these actions: " + ", ".join(missing))
+        for action in list(bpy.data.actions):
+            if action.name not in actions:
+                bpy.data.actions.remove(action)
+        action = bpy.data.actions[actions[0]]
+        for rig in [obj for obj in scene.objects if obj.type == "ARMATURE"]:
+            animation = rig.animation_data or rig.animation_data_create()
+            animation.action = action
+            if getattr(animation, "action_slot", None) is None and len(action.slots):
+                animation.action_slot = action.slots[0]
+        scene.frame_start, scene.frame_end = 0, int(action.frame_range[1])
+        if recipe.get("nla"):
+            for rig in [obj for obj in scene.objects if obj.type == "ARMATURE"]:
+                rig.animation_data.action = None
+                for name in actions:
+                    start = int(bpy.data.actions[name].frame_range[0])
+                    strip = rig.animation_data.nla_tracks.new().strips.new(name, start, bpy.data.actions[name])
+                    strip.name = name
+    for name in recipe.get("empties", []):
+        if name not in scene.objects:
+            scene.collection.objects.link(bpy.data.objects.new(name, None))
+    if recipe.get("mesh"):
+        mesh = bpy.data.meshes.get(recipe["mesh"])
+        if mesh is None:
+            raise ValueError("The master no longer has the mesh " + recipe["mesh"])
+        for index, obj in enumerate(bpy.data.objects):
+            if obj.name == recipe["mesh"]:
+                obj.name = "__other_" + str(index)
+        chosen = [bpy.data.objects.new(recipe["mesh"], mesh)]
+        scene.collection.objects.link(chosen[0])
+    elif recipe.get("objects"):
+        missing = sorted(name for name in recipe["objects"] if name not in scene.objects)
+        if missing:
+            raise ValueError("The master no longer has these objects: " + ", ".join(missing))
+        chosen = [scene.objects[name] for name in recipe["objects"]]
+    else:
+        types = options.get("object_types", {"MESH", "ARMATURE", "EMPTY"})
+        chosen = [obj for obj in scene.objects if obj.type in types]
+    bpy.context.view_layer.update()
+    for obj in chosen:
+        if obj.name not in bpy.context.view_layer.objects:
+            scene.collection.objects.link(obj)
+    if recipe.get("origin"):
+        for obj in [obj for obj in chosen if obj.parent not in chosen]:
+            scale = obj.matrix_world.to_scale()
+            obj.parent = None
+            obj.matrix_world = Matrix.LocRotScale(None, None, scale)
+    for old, new in recipe.get("rename", {}).items():
+        obj = scene.objects[old]
+        for index, other in enumerate(list(bpy.data.objects) + list(bpy.data.meshes)):
+            if other.name == new and other not in (obj, obj.data):
+                other.name = "__other_" + str(index)
+        obj.name = new
+        if obj.type == "MESH":
+            obj.data.name = new
+    for name in recipe.get("own_meshes", []):
+        obj = scene.objects[name]
+        obj.data = obj.data.copy()
+        for index, other in enumerate(bpy.data.meshes):
+            if other.name == name and other != obj.data:
+                other.name = "__other_" + str(index)
+        obj.data.name = name
+    if recipe.get("sort_faces"):
+        order = recipe["sort_faces"]
+        for obj in [obj for obj in chosen if obj.type == "MESH"]:
+            mesh = bmesh.new()
+            mesh.from_mesh(obj.data)
+            names = [material.name if material else "" for material in obj.data.materials]
+            mesh.faces.sort(key=lambda face: order.index(names[face.material_index]) if names[face.material_index] in order else len(order))
+            mesh.faces.index_update()
+            mesh.to_mesh(obj.data)
+            mesh.free()
+    if recipe.get("no_materials"):
+        for obj in [obj for obj in chosen if obj.type == "MESH"]:
+            obj.data.materials.clear()
+    bpy.context.view_layer.update()
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in chosen:
+        obj.hide_viewport = False
+        obj.hide_select = False
+        obj.hide_set(False)
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = chosen[0]
+    bpy.ops.export_scene.fbx(filepath=job["output"], use_selection=True, **options)
+
+
+def _isolate(job):
+    """Run a recipe export in a background Blender on the saved master, leaving the artist's session untouched."""
+    handle, config = tempfile.mkstemp(suffix=".json")
+    os.close(handle)
+    try:
+        with open(config, "w", encoding="utf-8") as stream:
+            json.dump(dict(job, isolated=True), stream)
+        if os.path.exists(job["output"]):
+            os.remove(job["output"])
+        run = subprocess.run([bpy.app.binary_path, "--background", "--factory-startup", job["source"],
+                              "--python-exit-code", "1", "--python", __file__, "--", config],
+                             capture_output=True, text=True, errors="replace", timeout=600)
+        if run.returncode or not os.path.exists(job["output"]):
+            lines = [line for line in (run.stderr + run.stdout).splitlines() if "Error" in line and "script failed" not in line]
+            raise ValueError(lines[-1] if lines else "The background export failed")
+    finally:
+        os.remove(config)
 
 
 def pack_members(job, scene=None):
@@ -143,7 +288,7 @@ def _export_pack(job, members):
         raise ValueError("Source packs export FBX targets only")
     if any(obj.find_armature() for obj in members):
         raise ValueError("A rigged mesh in a source pack needs its own animation master")
-    missing = set(job["meshes"]) - {obj.get("source_mesh") for obj in members}
+    missing = {name for name in job["meshes"] if not name.startswith("UCX_")} - {obj.get("source_mesh") for obj in members}
     if missing:
         raise ValueError("The source pack no longer holds every mesh of this asset: " + ", ".join(sorted(missing)))
     sources = list(members)
@@ -161,6 +306,9 @@ def _export_pack(job, members):
     if len(kept) != len(set(kept)):
         raise ValueError("Two pack objects claim the same Unity node (a separated mesh?); join them before saving")
     dropped = set(target_materials) - set(kept)
+    # Packs never stored collision hulls: they are carried over unchanged from the file being replaced.
+    hulls = sorted(name for name in dropped if name.startswith("UCX_"))
+    dropped -= set(hulls)
     if dropped:
         raise ValueError("Not exported, the source pack lacks these nodes of the Unity file: " + ", ".join(sorted(dropped)))
     wanted = {name for pair in names.values() for name in pair if name}
@@ -168,8 +316,9 @@ def _export_pack(job, members):
         if block.name in wanted:
             block.name = "__pack_" + str(index)
 
-    copies, materials, renamed = {}, [], []
+    copies, materials, renamed, carried = {}, [], [], []
     try:
+        carried = _carry_over(job["target"], hulls)
         for obj in sources:
             copy = obj.copy()
             if obj.type == "MESH":
@@ -184,6 +333,10 @@ def _export_pack(job, members):
                     if slots is None:
                         slots = json.loads(obj.get("source_material_names", "[]"))
                     indices = [value.value for value in index.data]
+                    # Unity merges faces of one material into one submesh, so a repeated slot name is one slot.
+                    unique = list(dict.fromkeys(slots))
+                    indices = [unique.index(slots[value]) if value < len(slots) else value for value in indices]
+                    slots = unique
                     copy.data.materials.clear()
                     for slot in range(max(len(slots), max(indices, default=0) + 1) if slots else 0):
                         name = slots[slot] if slot < len(slots) else "Material_" + str(slot)
@@ -204,7 +357,12 @@ def _export_pack(job, members):
             bpy.context.view_layer.update()
             copies[obj] = copy
         bpy.ops.object.select_all(action="DESELECT")
-        for copy in copies.values():
+        for hull, parent in carried:
+            world = hull.matrix_world.copy()
+            hull.parent = next((copy for copy in copies.values() if copy.name == parent), None)
+            hull.matrix_parent_inverse.identity()
+            hull.matrix_world = world
+        for copy in list(copies.values()) + [hull for hull, _ in carried]:
             copy.hide_set(False)
             copy.select_set(True)
         options = dict(object_types={"MESH", "EMPTY"}, mesh_smooth_type="EDGE", add_leaf_bones=False,
@@ -212,7 +370,7 @@ def _export_pack(job, members):
         options.update(export_options(job))
         bpy.ops.export_scene.fbx(filepath=job["output"], use_selection=True, **options)
     finally:
-        for copy in copies.values():
+        for copy in list(copies.values()) + [hull for hull, _ in carried]:
             data = copy.data
             bpy.data.objects.remove(copy)
             if data and not data.users:
@@ -221,6 +379,23 @@ def _export_pack(job, members):
             bpy.data.materials.remove(material)
         for material, name in renamed:
             material.name = name
+
+
+def _carry_over(path, names):
+    """Import the named nodes of an existing FBX into the scene; returns (object, parent name) pairs."""
+    if not names:
+        return []
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.fbx(filepath=path, use_anim=False)
+    added = [obj for obj in bpy.data.objects if obj not in before]
+    wanted = [(obj, obj.parent.name if obj.parent else None, obj.matrix_world.copy()) for obj in added if obj.name in names]
+    for obj, _, world in wanted:
+        obj.parent = None
+        obj.matrix_world = world
+    for obj in added:
+        if all(obj != kept for kept, _, _ in wanted):
+            bpy.data.objects.remove(obj)
+    return [(obj, parent) for obj, parent, _ in wanted]
 
 
 def _ancestors(obj):
@@ -322,7 +497,10 @@ def _export(job):
             bpy.data.images.remove(image)
         return
 
-    export_options(job)  # raises for a refused target before anything is selected or written
+    settings = _sidecar(job)  # raises for a refused target before anything is selected or written
+    if extension == ".fbx" and any(key in settings for key in _RECIPE_KEYS):
+        _isolate(job)
+        return
     if bpy.context.object and bpy.context.object.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
     if extension == ".fbx" and bpy.context.scene.get("unity_mirror"):
@@ -402,5 +580,7 @@ if __name__ == "__main__":
             except Exception as error:
                 with open(job["output"] + ".error", "w", encoding="utf-8-sig") as diagnostic:
                     diagnostic.write(str(error))
+    elif data.get("isolated"):
+        _export_recipe(data, _sidecar(data))
     else:
         export(data)
