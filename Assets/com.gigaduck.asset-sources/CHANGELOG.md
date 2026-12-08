@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.1
+
+- Mirror masters keep animation exactly: no key simplification (a pose held for a whole take was lost), bones are not connected (a connected bone ignored its location keys), strips start at file time 0, and a repeated material no longer adds a submesh.
+
 ## 1.9.0
 
 - Mirror masters: `Tools~/make_mirror.py` makes a Blender master from a Unity FBX that has no editable source; the exporter writes that whole scene back with the FBX's axes and units, one take per NLA strip.

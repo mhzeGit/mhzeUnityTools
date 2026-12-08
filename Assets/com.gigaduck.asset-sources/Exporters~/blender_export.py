@@ -242,6 +242,8 @@ def _export_mirror(job):
     options = dict(object_types={"MESH", "ARMATURE", "EMPTY", "LIGHT", "CAMERA"}, add_leaf_bones=False,
                    mesh_smooth_type="EDGE", path_mode="STRIP", bake_space_transform=False, bake_anim=animated,
                    bake_anim_use_nla_strips=True, bake_anim_use_all_actions=False, **convention)
+    # Simplifying drops a pose held for a whole take (a sitting hip height snaps back to the default).
+    options["bake_anim_simplify_factor"] = 0.0
     options.update(export_options(job))
     bpy.ops.export_scene.fbx(filepath=job["output"], use_selection=True, **options)
 

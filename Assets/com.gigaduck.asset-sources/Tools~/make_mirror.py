@@ -54,14 +54,14 @@ def build(fbx, out):
             if obj.pose:
                 pose.update({(obj.name, bone.name): bone.matrix_basis.copy() for bone in obj.pose.bones})
     scene = load(fbx, True)
+    # The importer connects a bone that starts at its parent's tip, and a connected bone ignores its location keys.
+    for obj in [o for o in scene.objects if o.type == "ARMATURE"]:
+        bpy.context.view_layer.objects.active = obj
+        bpy.ops.object.mode_set(mode="EDIT")
+        for bone in obj.data.edit_bones:
+            bone.use_connect = False
+        bpy.ops.object.mode_set(mode="OBJECT")
     for obj in scene.objects:
-        # Two slots sharing one material would be merged into one Unity submesh.
-        if obj.type == "MESH":
-            seen = set()
-            for index, material in enumerate(obj.data.materials):
-                if material in seen:
-                    obj.data.materials[index] = material.copy()
-                seen.add(material)
         if obj.animation_data:
             obj.animation_data.action = None
     # One NLA strip per take, named exactly like it: Unity's clip import settings find takes by name.
@@ -84,7 +84,13 @@ def build(fbx, out):
         data = owner.animation_data or owner.animation_data_create()
         track = data.nla_tracks.new()
         track.name = take
-        strip = track.strips.new(take, int(action.frame_range[0]), action)
+        # The importer puts file time 0 on frame 1, and an exported strip starts at time 0: begin every strip there so
+        # a take whose first key is later keeps its timing (Unity trims clips by absolute frame).
+        first = min(1, int(action.frame_range[0]))
+        strip = track.strips.new(take, first, action)
+        strip.action_frame_start = first
+        strip.frame_start = first
+        strip.frame_end = action.frame_range[1]
         strip.name = take
         strip.extrapolation = "NOTHING"
     if takes:
