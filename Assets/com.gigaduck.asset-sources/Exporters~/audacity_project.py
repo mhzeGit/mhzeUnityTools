@@ -103,6 +103,13 @@ def tokens(doc):
             n = int.from_bytes(doc[p:p + 4], "little")
             out.append((t, doc[p + 4:p + 4 + n]))
             p += 4 + n
+        elif t == 16:
+            field, size = struct.unpack_from("<Hi", doc, p)
+            start = p + 6
+            if size < 0 or start + size > len(doc):
+                raise Unsupported("invalid blob length in the project document")
+            out.append((t, field, doc[start:start + size]))
+            p = start + size
         else:
             raise Unsupported("unknown field type %d in the project document" % t)
     return out
@@ -128,6 +135,8 @@ def emit(toks):
             o += k[1].to_bytes(2, "little") + struct.pack("<di", k[2], k[3])
         elif t == 12:
             o += len(k[1]).to_bytes(4, "little") + k[1]
+        elif t == 16:
+            o += struct.pack("<Hi", k[1], len(k[2])) + k[2]
     return bytes(o)
 
 
@@ -143,7 +152,7 @@ def tree(doc, names):
             stack.append(node)
         elif k[0] == 2:
             stack.pop()
-        elif k[0] != 12:
+        elif k[0] not in (12, 16):  # Audacity 4 embeds binary metadata such as the project thumbnail.
             stack[-1]["a"][names[k[1]]] = k[2]
     return root
 

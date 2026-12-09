@@ -27,6 +27,28 @@ class AudacityProjectTests(unittest.TestCase):
         doc = ap._doc("x", 44100.0, 2, 1000, [[1], [2]], ap.I16)
         self.assertEqual(ap.emit(ap.tokens(doc)), doc)
 
+    def test_audacity4_thumbnail_does_not_change_audio(self):
+        wav, project = (os.path.join(self.dir, name) for name in ("source.wav", "source.aup4"))
+        write_wav(wav, 1, frames=1024)
+        ap.create(wav, project)
+        with closing(sqlite3.connect(project)) as db:
+            dictionary, doc = db.execute("select dict, doc from project").fetchone()
+            thumbnail_id = max(ap.NAMES) + 1
+            data_id = thumbnail_id + 1
+            for name, field in (("thumbnail", thumbnail_id), ("data", data_id)):
+                encoded = name.encode("utf-16le")
+                dictionary += struct.pack("<BHH", 15, field, len(encoded)) + encoded
+            payload = b"\x89PNG\x00\x10\xff"
+            thumbnail = (struct.pack("<BH", 1, thumbnail_id)
+                         + struct.pack("<BHi", 16, data_id, len(payload)) + payload
+                         + struct.pack("<BH", 2, thumbnail_id))
+            end_project = struct.pack("<BH", 2, ap.IDS["project"])
+            saved = doc[:-len(end_project)] + thumbnail + end_project
+            self.assertEqual(ap.emit(ap.tokens(saved)), saved)
+            db.execute("update project set dict = ?, doc = ?", (dictionary, saved))
+            db.commit()
+        self.assertTrue(ap.verify(project, wav)["identical"])
+
     def test_mono_and_stereo_round_trip_exactly(self):
         for channels in (1, 2):
             wav, project = (os.path.join(self.dir, n) for n in ("a%d.wav" % channels, "a%d.aup3" % channels))
