@@ -60,11 +60,14 @@ Several agents may share this working tree (and linked worktrees). **Never commi
 
 7. **Follow-ups.** If you edit a listed file again (before or after the user tested), run the same command again; it replaces your pending record with a fresh snapshot. After the user has committed a record, registering your further work creates a new record (use a new `-Task` slug for a different task).
 
+8. **Shared files are fine.** Records that touch the same files never block each other: at commit time every file is merged on its own. Two captures from the same folder need no line merge (agents share its files, so the newer capture already holds the older one's edits, and the newer file is kept whole). Captures from different folders are merged line by line, and where both changed the same lines, or the file is binary, the newer capture wins; the review then says which lines to check. Still list only your own files; a shared file simply lands in whichever record commits it first.
+
 ## One-click push (user, T3 Code)
 
 The user's T3 Code project has a project script, **Virtual commit + push**, that runs
 `.\virtual-commit.bat finalize -All -SkipConflicts`: it commits and pushes every pending record (one commit per
-record, capture order) and leaves conflicting records pending with the reason. It costs no tokens; agents never run
+record, capture order). Records that touch the same files merge on their own (step 8); only a record whose saved snapshot is
+gone stays pending, with the reason. It costs no tokens; agents never run
 it themselves. `finalize -All` exists only for `finalize` (`discard` still needs explicit `-Ids`). After a `READY`
 the question in step 6 can be answered by pressing that button instead of replying in chat.
 

@@ -9,6 +9,7 @@ $script:CommonDir = $null
 $script:GitExe = $null
 $script:TreeCache = @{}
 $script:BlobTextCache = @{}
+$script:EmptyBlob = $null
 $script:StoreLockDepth = 0
 $script:RecordSchema = 1
 $script:BumpKinds = @('none', 'patch', 'minor')

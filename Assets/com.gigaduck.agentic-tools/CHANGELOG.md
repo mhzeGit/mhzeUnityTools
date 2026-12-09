@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.9.1 - 2026-12-09
+
+- Virtual commits no longer conflict when several agents' records touch the same files. Each file is merged on its own at
+  commit time instead of applying a whole patch: two captures from the same folder keep the newer file whole (it already
+  holds the older one's edits, which also stops a re-serialized line from being added twice); captures from different
+  folders merge line by line, with the newer capture winning overlapping lines and binary files. A newer record committed
+  before an older one, a file one record creates and another changes, and records based on a tree all commit now. Only a
+  record whose saved snapshot is gone is skipped. Tests: `python Install~/tests/virtual-commit/test_virtual_commit.py`.
+
 ## 1.9.0 - 2026-11-30
 
 - New module **Steam store page** (`steam-store`, off by default): `tools/steamstore/steamstore.py` and the `steam-store` skill.

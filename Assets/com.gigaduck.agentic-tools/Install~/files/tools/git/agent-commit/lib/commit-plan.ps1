@@ -13,8 +13,10 @@ function Get-CommitMessage($Record) {
 
 function New-CommitPlan {
     # Chain one commit per record (in the given order) on top of HEAD.
-    # Records that conflict are skipped and stay pending. The commits exist
-    # only as objects until Complete-CommitPlan moves the branch.
+    # Records that touch the same files are merged file by file (the newer
+    # capture wins overlapping lines); only a record whose snapshot is lost is
+    # skipped and stays pending. The commits exist only as objects until
+    # Complete-CommitPlan moves the branch.
     param($Store, [object[]]$Records)
     $head = Get-HeadCommit
     if (-not $head) { throw 'This repository has no commits yet; make the first commit manually.' }
@@ -28,10 +30,11 @@ function New-CommitPlan {
         EndVersion   = $null
     }
     $tempIndex = New-TempFilePath '.index'
+    $context = New-MergeContext $Store
     try {
         $parent = $head
         foreach ($record in @($Records)) {
-            $tree = New-RecordTree -Store $Store -Record $record -Parent $parent -TempIndex $tempIndex
+            $tree = New-RecordTree -Store $Store -Record $record -Parent $parent -TempIndex $tempIndex -Context $context
             $step = [pscustomobject]@{ Record = $record; Revision = $record.revision; Parent = $parent; Tree = $tree; Commit = $null; Empty = $false }
             if (-not $tree.Conflict) {
                 if (-not $tree.Tree) {

@@ -46,7 +46,7 @@ function Write-Plan($Store, $Plan, $Remote, [object[]]$AllPending, [bool]$FetchO
         $record = $step.Record
         if ($step.Tree.Conflict) {
             Write-Parts @('  skip  ', 'Red', "#$($record.id)  ", 'DarkGray', $record.title, 'Red')
-            Write-Wrapped "It $($step.Tree.Conflict), so it stays pending. Usually an older record for the same work is selected too: discard the older one, or commit the others first, then press S on this record to re-capture it." 'Red' '        '
+            Write-Wrapped "It $($step.Tree.Conflict), so it stays pending. Press S on this record to re-capture it from the files, or discard it." 'Red' '        '
             Write-Host ''
             continue
         }
