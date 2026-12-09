@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.11.0
+
+- Export named Audacity regions into separate linked assets and detect saves written to the open project's SQLite WAL.
+
 ## 1.10.0
 
 - Export recipes: a sidecar can publish one file out of a master that holds more (a kit, a rig with many clips): `objects`, `mesh`, `rename`, `origin`, `empties`, `actions`, `nla`, `own_meshes`, `sort_faces`, `no_materials`. A recipe runs in a background Blender on the saved master, so the open session is never changed.

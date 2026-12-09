@@ -96,6 +96,17 @@ For a confirmed link with exactly one mesh in both the Blender scene and Unity t
 | Audacity `.aup3` | `.wav`, `.ogg`, `.mp3`, `.flac`, `.aif` | Renders the saved project with the bundled `Exporters~/audacity_project.py` (Python 3 and ffmpeg on PATH, or `FFMPEG`). A lossy target keeps the codec and bitrate of the file it replaces; a WAV keeps its PCM format. Projects with real-time effects need Audacity itself, see below. |
 | Image or other same-extension pair | same extension | Copies the saved file directly. |
 
+**Audacity regions.** To publish several clips from one `.aup3`, add uniquely named range labels in Audacity and put a `<master>.assetsources.json` recipe beside the project. The key is the linked Unity filename and `region` is the exact label name:
+
+```json
+{
+  "Step01.wav": { "region": "Rubber Take 01" },
+  "Step02.wav": { "region": "Rubber Take 02" }
+}
+```
+
+Link each output to the same master. Moving a label edge and saving refreshes its corresponding output with its existing Unity GUID. With a recipe present, unmapped files, missing or duplicate labels and invalid ranges are reported without replacing the affected asset. This mode reads the saved project and supports the same offline edits as whole-project rendering. Clips requiring Audacity's real-time effects must be exported separately. `render ... --region LABEL` explicitly selects a region for a first export.
+
 **Audacity.** Open the source with **Open Audacity Source**; every Audacity save then rewrites the linked audio. Audacity only applies real-time effects when it exports, so for a project that has them the exporter asks a running Audacity to export through its script pipe: enable **Edit > Preferences > Modules > mod-script-pipe**, restart Audacity and keep the project open (the exporter checks that the open project has the same track names). Otherwise it reports the reason and leaves the Unity asset unchanged. Clip stretching, pitch shifting and envelopes are not rendered (the asset stays unchanged); 24-bit integer projects are not read. The CLI: `python Exporters~/audacity_project.py create|verify|render|inspect ...` creates a project from an audio file (never overwriting one), proves it holds the same samples, and renders it.
 
 Affinity has no scripting API, so a `.afphoto`/`.afdesign` master cannot be exported automatically. Link the editor's exported image instead; it syncs on save. The same applies to any pair without an exporter: the package reports it and changes nothing.

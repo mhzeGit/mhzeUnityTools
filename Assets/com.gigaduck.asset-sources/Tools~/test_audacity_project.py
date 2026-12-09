@@ -1,5 +1,7 @@
 """python -B -m unittest discover -s "<package>/Tools~" -p test_audacity_project.py -v   (needs ffmpeg on PATH)"""
-import array, math, os, shutil, sys, tempfile, unittest, wave
+import array, json, math, os, shutil, sqlite3, struct, sys, tempfile, unittest, wave
+from contextlib import closing
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "Exporters~"))
 import audacity_project as ap
@@ -50,6 +52,42 @@ class AudacityProjectTests(unittest.TestCase):
         ap.create(wav, project)
         with self.assertRaises(FileExistsError):
             ap.create(wav, project)
+
+    def test_recipe_uses_saved_region_and_refuses_invalid_output(self):
+        folder = Path(self.dir)
+        wav, project = folder / "source.wav", folder / "source.aup3"
+        write_wav(str(wav), 2, rate=22050)
+        ap.create(str(wav), str(project))
+        recipe = project.with_suffix(".assetsources.json")
+        recipe.write_text(json.dumps({"source.wav": {"region": "Step"}}), encoding="utf-8")
+        out = folder / "out.wav"
+        with closing(sqlite3.connect(project, timeout=2)) as writer:
+            writer.execute("PRAGMA wal_autocheckpoint=0")
+            dictionary, doc = writer.execute("select dict, doc from project").fetchone()
+            ids = {}
+            for index, name in enumerate(("labeltrack", "label", "t", "t1", "title"), max(ap.NAMES) + 1):
+                entry = name.encode("utf-16le")
+                dictionary += struct.pack("<BHH", 15, index, len(entry)) + entry
+                ids[name] = index
+            closing_tag = ap.emit([(2, ap.IDS["project"])])
+            for start, end in ((0.25, 0.75), (1.0, 1.3)):
+                labels = ap.emit([(1, ids["labeltrack"]), (1, ids["label"]), (10, ids["t"], start, 10),
+                                  (10, ids["t1"], end, 10), (3, ids["title"], "Step"),
+                                  (2, ids["label"]), (2, ids["labeltrack"])])
+                writer.execute("update project set dict = ?, doc = ?", (dictionary, doc[:-len(closing_tag)] + labels + closing_tag))
+                writer.commit()
+                ap.export(str(project), str(out), like=str(wav))
+                with wave.open(str(out), "rb") as rendered, wave.open(str(wav), "rb") as original:
+                    first, last = round(start * 22050), round(end * 22050)
+                    original.setpos(first)
+                    self.assertEqual(rendered.getnframes(), last - first)
+                    self.assertEqual(rendered.readframes(last - first), original.readframes(last - first))
+        unchanged = out.read_bytes()
+        for label in ("Missing", ""):
+            recipe.write_text(json.dumps({"source.wav": {"region": label}}), encoding="utf-8")
+            with self.assertRaises(ap.Unsupported):
+                ap.export(str(project), str(out), like=str(wav))
+            self.assertEqual(out.read_bytes(), unchanged)
 
     def test_lossy_target_keeps_codec(self):
         wav, project, ogg = (os.path.join(self.dir, n) for n in ("a.wav", "a.aup3", "a.ogg"))

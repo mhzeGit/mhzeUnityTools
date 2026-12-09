@@ -149,6 +149,14 @@ namespace Gigaduck.AssetSources
         }
         private static string Stamp(string path)
         {
+            var stamp = FileStamp(path);
+            if (stamp != "missing" && Path.GetExtension(path).Equals(".aup3", StringComparison.OrdinalIgnoreCase))
+                stamp += "/" + FileStamp(path + "-wal");
+            return stamp;
+        }
+
+        private static string FileStamp(string path)
+        {
             var file = new FileInfo(path);
             return file.Exists ? file.LastWriteTimeUtc.Ticks + ":" + file.Length : "missing";
         }
@@ -287,7 +295,9 @@ namespace Gigaduck.AssetSources
             session.export = Task.Run(() =>
             {
                 var results = SourceExport.ExportMany(jobs);
-                foreach (var result in results) result.forceImport = true;
+                // Audacity also writes autosave data to its WAL. Import only if its saved audio changed.
+                if (!Path.GetExtension(jobs[0].source).Equals(".aup3", StringComparison.OrdinalIgnoreCase))
+                    foreach (var result in results) result.forceImport = true;
                 return results;
             });
         }

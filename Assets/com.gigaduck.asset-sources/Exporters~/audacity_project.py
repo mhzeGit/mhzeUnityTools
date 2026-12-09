@@ -6,13 +6,14 @@ file a project is exported to. All output is JSON: {"ok": true, "data": ...} or 
 
   inspect <project.aup3>
   create  <audio> <project.aup3> [--name NAME]      project holding the exact decoded samples
-  render  <project.aup3> <out> [--like EXISTING]    mix the project to out; --like copies codec/bitrate of a file
+  render  <project.aup3> <out> [--like EXISTING] [--region LABEL]    render the full project or a named region
   verify  <project.aup3> <audio>                    project samples == the decoded audio, bit for bit
 
 Real-time effects are applied by Audacity only when it exports, so a project that has active ones cannot be
 rendered here; render falls back to a running Audacity with mod-script-pipe enabled (see pipe_export).
 """
 import argparse, array, base64, json, math, operator, os, shutil, sqlite3, struct, subprocess, sys, tempfile
+from contextlib import closing
 
 BLOCK = 524288
 I16, F32 = 0x20001, 0x4000F
@@ -161,12 +162,13 @@ def open_project(path):
 
 
 def read_project(path):
-    db = open_project(path)
-    try:
-        row = db.execute("select dict, doc from project").fetchone()
-        root = tree(row[1], names_of(row[0]))
-    finally:
-        db.close()
+    with closing(open_project(path)) as db:
+        return _read_project(db)
+
+
+def _read_project(db):
+    dictionary, doc = db.execute("select dict, doc from project").fetchone()
+    root = tree(doc, names_of(dictionary))
     tracks, second = [], False
     for w in find(root, "wavetrack"):
         effects = [e["a"].get("id") for fx in find(w, "effects") for e in find(fx, "effect") if e["a"].get("active", 1)]
@@ -187,7 +189,8 @@ def read_project(path):
         tracks.append({"name": a.get("name", ""), "channel": a.get("channel", 2), "role": role, "linked": a.get("linked", 0), "rate": a.get("rate", 44100.0),
                        "gain": a.get("gain", 1.0), "pan": a.get("pan", 0.0), "mute": bool(a.get("mute", 0)), "solo": bool(a.get("solo", 0)),
                        "effects": effects, "clips": clips})
-    return {"rate": root["a"].get("rate", 44100.0), "tracks": tracks}
+    labels = [label["a"] for track in find(root, "labeltrack") for label in find(track, "label")]
+    return {"rate": root["a"].get("rate", 44100.0), "tracks": tracks, "labels": labels}
 
 
 def inspect(path):
@@ -219,9 +222,14 @@ def _samples(db, clip, start, count):
     return out
 
 
-def render(path):
-    """Mix the project. Returns (channels, typecode, rate): one array per output channel, same length."""
-    p = read_project(path)
+def render(path, region=None):
+    """Mix the saved project. Returns (channels, typecode, rate)."""
+    with closing(open_project(path)) as db:
+        db.execute("BEGIN")  # Read label times and their audio from the same saved snapshot.
+        return _render(db, _read_project(db), region)
+
+
+def _render(db, p, region):
     tracks = [t for t in p["tracks"] if t["clips"]]
     solo = any(t["solo"] for t in tracks)
     tracks = [t for t in tracks if not t["mute"] and (t["solo"] or not solo)]
@@ -234,21 +242,21 @@ def render(path):
         raise Unsupported("tracks with different sample rates")
     stereo = any(t["role"] != 2 or t["pan"] != 0 for t in tracks)
     # (signal, left gain, right gain) contributions, each placed at an absolute sample position.
-    parts, db = [], open_project(path)
-    try:
-        for t in tracks:
-            pan = t["pan"]
-            lg, rg = t["gain"] * (1 - pan if pan > 0 else 1), t["gain"] * (1 + pan if pan < 0 else 1)
-            gains = {0: (lg, 0.0), 1: (0.0, rg), 2: (lg, rg)}[t["role"]]
-            for c in t["clips"]:
-                if c["stretch"] != 1.0 or c["cents"] or c["envelope"]:
-                    raise Unsupported("clip stretching, pitch shift or envelopes")
-                lo, hi = round(c["trimLeft"] * rate), c["samples"] - round(c["trimRight"] * rate)
-                if hi > lo:
-                    parts.append((_samples(db, c, lo, hi - lo), gains, round((c["offset"] + c["trimLeft"]) * rate)))
-    finally:
-        db.close()
+    parts = []
+    for t in tracks:
+        pan = t["pan"]
+        lg, rg = t["gain"] * (1 - pan if pan > 0 else 1), t["gain"] * (1 + pan if pan < 0 else 1)
+        gains = {0: (lg, 0.0), 1: (0.0, rg), 2: (lg, rg)}[t["role"]]
+        for c in t["clips"]:
+            if c["stretch"] != 1.0 or c["cents"] or c["envelope"]:
+                raise Unsupported("clip stretching, pitch shift or envelopes")
+            lo, hi = round(c["trimLeft"] * rate), c["samples"] - round(c["trimRight"] * rate)
+            if hi > lo:
+                parts.append((_samples(db, c, lo, hi - lo), gains, round((c["offset"] + c["trimLeft"]) * rate)))
+    if not parts:
+        raise Unsupported("the project has no audible audio")
     length = max(s + len(sig) for sig, _, s in parts)
+    first, last = _region_frames(p["labels"], region, rate, length) if region is not None else (0, length)
     wanted = [[(sig, g[ch], s) for sig, g, s in parts if g[ch] != 0.0] for ch in range(2 if stereo else 1)]
     # A lone, unmodified clip per channel is passed through untouched, so 16-bit audio stays bit-exact.
     straight = all(len(m) == 1 and m[0][1] == 1.0 and m[0][2] == 0 for m in wanted) and len({m[0][0].typecode for m in wanted}) == 1
@@ -267,7 +275,22 @@ def render(path):
     length = max(len(c) for c in channels)
     for c in channels:
         c.extend(array.array(typecode, [0] * (length - len(c))))
+    if region is not None:
+        channels = [channel[first:last] for channel in channels]
     return channels, typecode, rate
+
+
+def _region_frames(labels, region, rate, length):
+    matches = [label for label in labels if label.get("title") == region]
+    if len(matches) != 1:
+        raise Unsupported(f"expected exactly one Audacity label named {region!r}; found {len(matches)}")
+    start, end = matches[0].get("t"), matches[0].get("t1")
+    if any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in (start, end)):
+        raise Unsupported(f"Audacity label {region!r} needs a finite start and end")
+    first, last = round(start * rate), round(end * rate)
+    if start < 0 or not 0 <= first < last <= length:
+        raise Unsupported(f"Audacity label {region!r} must cover at least one sample inside the project audio")
+    return first, last
 
 
 def interleave(channels):
@@ -453,12 +476,29 @@ def create(source, target, name=None):
 
 # ---------------------------------------------------------------- commands
 
-def export(project, out, like=None):
+def _recipe_region(project, like):
+    recipe = os.path.splitext(project)[0] + ".assetsources.json"
+    if not os.path.isfile(recipe):
+        return None
+    if not like:
+        raise Unsupported("this Audacity master has regional outputs; pass --like TARGET or --region LABEL")
+    target = os.path.basename(like)
+    with open(recipe, encoding="utf-8-sig") as file:
+        entry = json.load(file).get(target)
+    region = entry.get("region") if isinstance(entry, dict) else None
+    if not isinstance(region, str) or not region.strip():
+        raise Unsupported(f"no Audacity region mapped to {target!r} in {os.path.basename(recipe)}")
+    return region
+
+
+def export(project, out, like=None, region=None):
     """The command Asset Sources runs after a save: render the project to out, replacing nothing else."""
+    if region is None:
+        region = _recipe_region(project, like)
     try:
-        channels, typecode, rate = render(project)
+        channels, typecode, rate = render(project, region)
     except Unsupported as why:
-        if "real-time effects" not in str(why):
+        if region is not None or "real-time effects" not in str(why):
             raise
         pipe_export(project, out)
         return {"rendered": out, "by": "audacity"}
@@ -484,13 +524,13 @@ def main(argv=None):
     c = sub.add_parser("create")
     c.add_argument("audio"), c.add_argument("project"), c.add_argument("--name")
     r = sub.add_parser("render")
-    r.add_argument("project"), r.add_argument("out"), r.add_argument("--like")
+    r.add_argument("project"), r.add_argument("out"), r.add_argument("--like"), r.add_argument("--region")
     v = sub.add_parser("verify")
     v.add_argument("project"), v.add_argument("audio")
     a = ap.parse_args(argv)
     try:
         data = {"inspect": lambda: inspect(a.project), "create": lambda: create(a.audio, a.project, a.name),
-                "render": lambda: export(a.project, a.out, a.like), "verify": lambda: verify(a.project, a.audio)}[a.cmd]()
+                "render": lambda: export(a.project, a.out, a.like, a.region), "verify": lambda: verify(a.project, a.audio)}[a.cmd]()
         print(json.dumps({"ok": True, "data": data}))
         return 0
     except Exception as ex:  # one JSON line is the contract; the message is what the Asset Sources window shows
