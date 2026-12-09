@@ -49,7 +49,8 @@ namespace Gigaduck.AssetSources
                 case ".sbs": return "designer";
                 case ".psd": case ".psb": return "photoshop";
                 case ".afphoto": case ".afdesign": return "affinity";
-                case ".aup3": return "audacity";
+                case ".aup3":
+                case ".aup4": return "audacity";
                 default: return "default";
             }
         }

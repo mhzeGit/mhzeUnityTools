@@ -93,10 +93,10 @@ For a confirmed link with exactly one mesh in both the Blender scene and Unity t
 | Painter `.spp` | `.png` | Requires the master to be the open project with a single texture set, and Painter launched with remote scripting (the package adds the switch). |
 | Photoshop `.psd`/`.psb` | image | Windows only, through Photoshop automation; exports a private copy of the open document. |
 | Designer `.sbs` | `.sbsar`, `.png` | Uses Substance Automation Toolkit's `sbscooker` and `sbsrender`. |
-| Audacity `.aup3` | `.wav`, `.ogg`, `.mp3`, `.flac`, `.aif` | Renders the saved project with the bundled `Exporters~/audacity_project.py` (Python 3 and ffmpeg on PATH, or `FFMPEG`). A lossy target keeps the codec and bitrate of the file it replaces; a WAV keeps its PCM format. Projects with real-time effects need Audacity itself, see below. |
+| Audacity `.aup3` / `.aup4` | `.wav`, `.ogg`, `.mp3`, `.flac`, `.aif` | Renders the saved project with the bundled `Exporters~/audacity_project.py` (Python 3 and ffmpeg on PATH, or `FFMPEG`). A lossy target keeps the codec and bitrate of the file it replaces; a WAV keeps its PCM format. Projects with real-time effects need Audacity itself, see below. |
 | Image or other same-extension pair | same extension | Copies the saved file directly. |
 
-**Audacity regions.** To publish several clips from one `.aup3`, add uniquely named range labels in Audacity and put a `<master>.assetsources.json` recipe beside the project. The key is the linked Unity filename and `region` is the exact label name:
+**Audacity regions.** To publish several clips from one Audacity project, add uniquely named range labels in Audacity and put a `<master>.assetsources.json` recipe beside the project. The key is the linked Unity filename and `region` is the exact label name:
 
 ```json
 {

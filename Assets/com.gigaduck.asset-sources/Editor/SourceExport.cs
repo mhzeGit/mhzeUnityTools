@@ -186,7 +186,7 @@ namespace Gigaduck.AssetSources
                     Designer(job, result.directory);
                 else if (sourceExt == ".spp" && targetExt == ".png")
                     Painter(job);
-                else if (sourceExt == ".aup3" && IsAudio(targetExt))
+                else if (IsAudacity(sourceExt) && IsAudio(targetExt))
                     Run(Python(), Path.Combine(job.scriptDirectory, "audacity_project.py"), "render", job.source, job.output, "--like", job.target);
                 else throw new NotSupportedException("No automatic native exporter for " + sourceExt + " → " + targetExt + ". Link the editor's exported image instead; it will sync on save.");
                 if (!File.Exists(job.output) || new FileInfo(job.output).Length == 0) throw new IOException("Exporter produced no output.");
@@ -248,6 +248,7 @@ namespace Gigaduck.AssetSources
         private static void RequireChannel(Job job)
         { if (job.channel == null) throw new InvalidOperationException("Cannot identify a single PBR channel from this texture's name. Packed or ambiguous textures are left unchanged."); }
         private static bool IsImage(string extension) => new[] { ".png", ".tga", ".jpg", ".jpeg", ".tif", ".tiff", ".exr" }.Contains(extension);
+        internal static bool IsAudacity(string extension) => extension.Equals(".aup3", StringComparison.OrdinalIgnoreCase) || extension.Equals(".aup4", StringComparison.OrdinalIgnoreCase);
         internal static bool IsAudio(string extension) => new[] { ".wav", ".ogg", ".mp3", ".flac", ".aif", ".aiff" }.Contains(extension);
 
         // Audacity projects are rendered by the bundled audacity_project.py; ffmpeg (PATH or FFMPEG) encodes lossy targets.
@@ -278,7 +279,8 @@ namespace Gigaduck.AssetSources
                 case ".sbs": return targetExt == ".sbsar" || targetExt == ".png";
                 case ".psd":
                 case ".psb": return IsImage(targetExt);
-                case ".aup3": return IsAudio(targetExt);
+                case ".aup3":
+                case ".aup4": return IsAudio(targetExt);
                 default: return false;
             }
         }

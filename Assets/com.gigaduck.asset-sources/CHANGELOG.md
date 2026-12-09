@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.11.1
+
+- Link and render Audacity 4 projects (`.aup4`) as well as `.aup3` masters.
+
 ## 1.11.0
 
 - Export named Audacity regions into separate linked assets and detect saves written to the open project's SQLite WAL.
