@@ -49,6 +49,33 @@ function Invoke-Fetch($Remote) {
     return (Invoke-GitInteractive -Arguments @('fetch', '--quiet', $Remote.Remote)) -eq 0
 }
 
+function Start-BackgroundFetch($Remote) {
+    # Fetch without a console (no prompts; a fetch that needs a login fails
+    # and is redone in the console when it matters). Returns the process.
+    if (-not $Remote -or -not $Remote.Remote) { return $null }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $script:GitExe
+    $psi.Arguments = 'fetch --quiet ' + (ConvertTo-NativeArgument $Remote.Remote)
+    $psi.WorkingDirectory = $script:RepoRoot
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.EnvironmentVariables['GIT_TERMINAL_PROMPT'] = '0'
+    $psi.EnvironmentVariables['GCM_INTERACTIVE'] = 'never'
+    try {
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        $proc.StandardInput.Close()
+        # Drain the pipes so a chatty fetch never blocks on a full buffer.
+        [void]$proc.StandardOutput.ReadToEndAsync()
+        [void]$proc.StandardError.ReadToEndAsync()
+        return $proc
+    } catch {
+        return $null
+    }
+}
+
 function Invoke-Push($Remote) {
     $gitArgs = @('push')
     if (-not $Remote.HasUpstream) { $gitArgs += '--set-upstream' }
@@ -63,7 +90,7 @@ function Update-PushedFlags($Store) {
     if (-not $remote.TrackingExists) { return }
     Enter-StoreLock $Store
     try {
-        foreach ($record in @(Get-AllRecords $Store | Where-Object { $_.status -eq 'applied' -and -not $_.pushed -and $_.commit })) {
+        foreach ($record in @(Get-AllRecords $Store '"pushed"\s*:\s*false' | Where-Object { $_.status -eq 'applied' -and -not $_.pushed -and $_.commit })) {
             $r = Invoke-Git -Arguments @('merge-base', '--is-ancestor', $record.commit, $remote.TrackingRef) -AllowFailure
             if ($r.ExitCode -eq 0) { $record.pushed = $true; Save-Record $Store $record }
         }

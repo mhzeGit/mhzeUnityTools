@@ -131,6 +131,8 @@ try {
     throw
 }
 . $agentCommitScript
+# The same source, for the picker's background thread (ui/picker-state).
+$script:AgentCommitSource = $agentCommitSource.ToString()
 
 $script:ExitCode = 0
 

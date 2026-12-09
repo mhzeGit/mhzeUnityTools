@@ -4,6 +4,11 @@
 
 function Write-Header($State) {
     $remote = $State.Remote
+    if (-not $remote) {
+        Write-Parts @('  Agent commits', 'Cyan', '   loading...', 'DarkGray')
+        Write-Host ''
+        return
+    }
     $target = '(no remote)'
     if ($remote.Remote) { $target = "$($remote.Remote)/$($remote.MergeRef -replace '^refs/heads/', '')" }
     $head = ''
@@ -53,13 +58,14 @@ function Show-MainScreen($State) {
     }
     if ($end -lt $count) { Write-Line "      ... $($count - $end) more below" 'DarkGray' }
     Write-Host ''
-    if ($State.Unclaimed.Count -gt 0) {
-        Write-Line "  $($State.Unclaimed.Count) changed file(s) in this folder are not in any record (U to list)." 'DarkGray'
+    $unclaimed = @($State.Unclaimed | Where-Object { $_ })
+    if ($unclaimed.Count -gt 0) {
+        Write-Line "  $($unclaimed.Count) changed file(s) in this folder are not in any record (U to list)." 'DarkGray'
     }
     if ($State.Legacy -gt 0) {
         Write-Line "  $($State.Legacy) old-style change set(s) in .agent-changes/ are ignored; ask those agents to register with agent-commit.ps1 prepare." 'Yellow'
     }
-    if ($State.Unclaimed.Count -gt 0 -or $State.Legacy -gt 0) { Write-Host '' }
+    if ($unclaimed.Count -gt 0 -or $State.Legacy -gt 0) { Write-Host '' }
     Write-Line '  Up/Down move   Space select   A all/none   Enter review & commit   Q quit' 'Cyan'
     Write-Line '  V details   D diff   E edit message   B bump   S re-capture   X discard   U unlisted files   P push   R reload' 'DarkCyan'
     if ($State.Message) {

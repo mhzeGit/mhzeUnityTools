@@ -35,22 +35,15 @@ function Get-OverlappingRecords($Record, [object[]]$Records) {
     }
 }
 
-function Test-RecordContains($Store, $Outer, $Inner, [string[]]$Paths) {
+function Test-RecordContains($Outer, $Inner, [string[]]$Paths) {
     # True when $Inner's changes to $Paths are already inside $Outer's
-    # snapshot (they were on disk when $Outer was captured).
-    $outerPatch = Get-PatchFilePath $Store $Outer
-    $innerPatch = Get-PatchFilePath $Store $Inner
-    if (-not $outerPatch -or -not $innerPatch -or -not [System.IO.File]::Exists($outerPatch) -or -not [System.IO.File]::Exists($innerPatch)) { return $false }
-    $tempIndex = New-TempFilePath '.index'
-    $indexEnv = @{ GIT_INDEX_FILE = $tempIndex }
-    try {
-        if ((Invoke-Git -Arguments @('read-tree', $Outer.baseSha) -Environment $indexEnv -AllowFailure).ExitCode -ne 0) { return $false }
-        if ((Invoke-Git -Arguments @('apply', '--cached', '--whitespace=nowarn', $outerPatch) -Environment $indexEnv -AllowFailure).ExitCode -ne 0) { return $false }
-        $gitArgs = @('apply', '--cached', '--reverse', '--check', '--whitespace=nowarn')
-        foreach ($p in @($Paths)) { $gitArgs += "--include=$p" }
-        $gitArgs += $innerPatch
-        return (Invoke-Git -Arguments $gitArgs -Environment $indexEnv -AllowFailure).ExitCode -eq 0
-    } finally {
-        Remove-TempIndex $tempIndex
+    # snapshot: the same content, or a later capture of the same folder
+    # (agents share its files, so it saw $Inner's edits on disk).
+    if ((Test-SamePath $Outer.worktree $Inner.worktree) -and (Get-CaptureTime $Outer.updatedAt) -ge (Get-CaptureTime $Inner.updatedAt)) { return $true }
+    foreach ($p in @($Paths)) {
+        $a = @(@($Outer.files) | Where-Object { $_.path -eq $p }) | Select-Object -First 1
+        $b = @(@($Inner.files) | Where-Object { $_.path -eq $p }) | Select-Object -First 1
+        if (-not $a -or -not $b -or $a.status -ne $b.status -or $a.oid -ne $b.oid) { return $false }
     }
+    return $true
 }

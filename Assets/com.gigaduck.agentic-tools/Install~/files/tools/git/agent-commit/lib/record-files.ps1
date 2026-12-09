@@ -49,10 +49,21 @@ function Remove-FinishedPatches($Store) {
     } catch { }
 }
 
-function Get-AllRecords($Store) {
+function Get-AllRecords($Store, [string]$Match) {
+    # Every record, or with -Match only those whose JSON text matches that
+    # regex. Parsing is what costs (hundreds of records with thousands of
+    # files), so a filter skips it for the records that cannot match.
     if (-not [System.IO.Directory]::Exists($Store.Records)) { return @() }
     $records = @(foreach ($file in [System.IO.Directory]::GetFiles($Store.Records, '*.json')) {
-        $record = Read-RecordFile $file
+        $record = $null
+        if ($Match) {
+            try { $text = [System.IO.File]::ReadAllText($file, $script:Utf8NoBom) } catch { continue }
+            if ($text -notmatch $Match) { continue }
+            try { $record = ConvertTo-Record ($text | ConvertFrom-Json) } catch { }
+            if ($record -and $record.id -le 0) { $record = $null }
+        } else {
+            $record = Read-RecordFile $file
+        }
         if ($record) { $record }
     })
     return @($records | Sort-Object -Property id)
@@ -61,7 +72,7 @@ function Get-AllRecords($Store) {
 function Get-PendingRecords($Store) {
     # Pending records in commit order: oldest capture first, so a record whose
     # edits were already on disk when a later record was captured comes first.
-    $pending = @(Get-AllRecords $Store | Where-Object { $_.status -eq 'pending' })
+    $pending = @(Get-AllRecords $Store '"status"\s*:\s*"pending"' | Where-Object { $_.status -eq 'pending' })
     return @($pending | Sort-Object -Property @{ Expression = { $_.updatedAt } }, @{ Expression = { $_.id } })
 }
 

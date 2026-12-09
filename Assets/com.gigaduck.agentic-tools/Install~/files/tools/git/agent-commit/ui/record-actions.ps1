@@ -55,6 +55,7 @@ function Show-Unclaimed($State) {
     Write-Line '  Changed files in this folder that no record lists' 'Cyan'
     Write-Line '  (agents still working, or a file an agent forgot to list)' 'DarkGray'
     Write-Host ''
+    if ($null -eq $State.Unclaimed) { $State.Unclaimed = @(Get-UnclaimedChanges $State.Records $script:RepoRoot) }
     foreach ($c in $State.Unclaimed) { Write-Parts @("    $($c.Code) ", 'Yellow', $c.Path, 'Gray') }
     if ($State.Unclaimed.Count -eq 0) { Write-Line '    (none)' 'DarkGray' }
     Wait-AnyKey

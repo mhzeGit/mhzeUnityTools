@@ -26,8 +26,8 @@ function Update-WorktreeFiles([string]$Base, [string]$Final, [string[]]$Paths) {
     $result = [pscustomobject]@{ Updated = (New-StringList); Kept = (New-StringList) }
     $unique = @($Paths | Where-Object { $_ } | Sort-Object -Unique)
     if ($unique.Count -eq 0) { return $result }
-    $baseEntries = Get-TreeEntries $Base
-    $finalEntries = Get-TreeEntries $Final
+    $baseEntries = Get-PathEntries $Base $unique
+    $finalEntries = Get-PathEntries $Final $unique
     $existing = @($unique | Where-Object { [System.IO.File]::Exists((Get-RepoFullPath $_)) })
     $oids = Get-WorkingTreeOids $existing $script:RepoRoot
     foreach ($path in $unique) {

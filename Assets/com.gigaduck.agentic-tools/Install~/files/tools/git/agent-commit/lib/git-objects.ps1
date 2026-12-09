@@ -9,16 +9,39 @@ function Get-TreeEntries([string]$Rev) {
     if (-not $Rev) { return , (New-PathMap) }
     if ($script:TreeCache.ContainsKey($Rev)) { return , $script:TreeCache[$Rev] }
     $map = New-PathMap
-    $r = Invoke-Git -Arguments @('ls-tree', '-r', '-z', '--full-tree', $Rev)
-    foreach ($record in @(Split-Records $r.Output ([char]0))) {
+    Add-LsTreeEntries $map (Invoke-Git -Arguments @('ls-tree', '-r', '-z', '--full-tree', $Rev)).Output
+    $script:TreeCache[$Rev] = $map
+    return , $map
+}
+
+function Get-PathEntries([string]$Rev, [string[]]$Paths) {
+    # Like Get-TreeEntries, but only for $Paths: listing a whole big tree
+    # costs seconds in PowerShell, a few paths cost one git call.
+    $map = New-PathMap
+    $list = @($Paths | Where-Object { $_ } | Sort-Object -Unique)
+    if (-not $Rev -or $list.Count -eq 0) { return , $map }
+    if ($script:TreeCache.ContainsKey($Rev)) {
+        $all = $script:TreeCache[$Rev]
+        foreach ($p in $list) { if ($all.ContainsKey($p)) { $map[$p] = $all[$p] } }
+        return , $map
+    }
+    foreach ($chunk in (Split-ArgumentChunks $list)) {
+        $r = Invoke-Git -Arguments (@('ls-tree', '-z', '--full-tree', $Rev, '--') + $chunk) -Environment @{ GIT_LITERAL_PATHSPECS = '1' }
+        Add-LsTreeEntries $map $r.Output
+    }
+    return , $map
+}
+
+function Add-LsTreeEntries($Map, [string]$Output) {
+    # Parse `git ls-tree -z` output into $Map (folders are skipped).
+    foreach ($record in @(Split-Records $Output ([char]0))) {
         $tab = $record.IndexOf([char]9)
         if ($tab -lt 0) { continue }
         $meta = $record.Substring(0, $tab).Split([char]' ')
+        if ($meta[1] -eq 'tree') { continue }
         $path = $record.Substring($tab + 1)
-        $map[$path] = [pscustomobject]@{ Path = $path; Mode = $meta[0]; Type = $meta[1]; Oid = $meta[2] }
+        $Map[$path] = [pscustomobject]@{ Path = $path; Mode = $meta[0]; Type = $meta[1]; Oid = $meta[2] }
     }
-    $script:TreeCache[$Rev] = $map
-    return , $map
 }
 
 function Get-IndexEntry([string]$Path, [hashtable]$Environment, [string]$Root) {

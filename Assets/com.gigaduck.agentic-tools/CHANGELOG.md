@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.9.2 - 2026-12-09
+
+- The Virtual Commit picker reacts to keys at once. Records show immediately; drift, unlisted files, remote, version and
+  a fetch load in small steps between key presses, and the commit plan of the current selection (with its review
+  warnings) is built on a background thread as soon as the selection changes, so Enter shows the review and Y commits
+  without waiting. A selection changed meanwhile restarts the build; Enter waits only for a build still running, with
+  progress. Building a plan also runs far fewer git processes (one batched lookup per record instead of one per file):
+  12 pending records plan in about 6 s instead of 31 s, and the picker opens in 0.5 s instead of 9 s.
+
 ## 1.9.1 - 2026-12-09
 
 - Virtual commits no longer conflict when several agents' records touch the same files. Each file is merged on its own at

@@ -20,7 +20,7 @@ function Get-UnclaimedChanges([object[]]$Records, [string]$Root) {
         if ($null -eq $record -or -not (Test-SamePath $record.worktree $Root)) { continue }
         foreach ($f in @($record.files)) { [void]$claimed.Add($f.path) }
     }
-    $entries = Get-TreeEntries (Get-HeadCommit $Root)
+    $entries = Get-PathEntries (Get-HeadCommit $Root) @($script:VersionFileName)
     $result = [System.Collections.Generic.List[object]]::new()
     $targets = [System.Collections.Generic.List[object]]::new()
     foreach ($change in @(Get-WorkingTreeChanges $Root)) {

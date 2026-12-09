@@ -47,6 +47,11 @@ function Get-VersionFromEntries($Entries) {
     return $null
 }
 
+function Get-VersionAt([string]$Rev) {
+    # The version in the version file of a commit, or $null.
+    return Get-VersionFromEntries (Get-PathEntries $Rev @($script:VersionFileName))
+}
+
 function Step-Version([string]$Version, [string]$Bump) {
     if (-not $Version) { return $Version }
     $p = @($Version.Split([char]'.') | ForEach-Object { [int]$_ })

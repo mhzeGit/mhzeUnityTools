@@ -16,7 +16,7 @@ function Get-StepWarnings($Store, $Step, [object[]]$AllPending, $SelectedIds) {
         $paths = $overlap.Paths -join ', '
         $label = "#$($other.id) ($($other.agent): $($other.title))"
         $selected = $SelectedIds -contains $other.id
-        if (Test-RecordContains $Store $record $other $overlap.Paths) {
+        if (Test-RecordContains $record $other $overlap.Paths) {
             if ($selected) {
                 $warnings.Add("$paths also holds the edits of $label, which is selected too. They land in whichever of the two commits comes first.")
             } else {
@@ -69,7 +69,9 @@ function Write-Plan($Store, $Plan, $Remote, [object[]]$AllPending, [bool]$FetchO
             if ($change.FromBump) { $suffix = '  (version number)' }
             Write-Parts @("        $($change.Status) ", $color, $change.Path, 'Gray', $suffix, 'DarkGray')
         }
-        foreach ($w in (Get-StepWarnings $Store $step $AllPending $selectedIds)) { Write-Wrapped "! $w" 'Yellow' '        ' }
+        $warnings = $step.Warnings
+        if ($null -eq $warnings) { $warnings = Get-StepWarnings $Store $step $AllPending $selectedIds }
+        foreach ($w in $warnings) { Write-Wrapped "! $w" 'Yellow' '        ' }
         Write-Host ''
     }
 

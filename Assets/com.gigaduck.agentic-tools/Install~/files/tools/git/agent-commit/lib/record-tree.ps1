@@ -12,7 +12,7 @@
 function New-MergeContext($Store) {
     # One per commit plan: path -> where the parent's content of that path was
     # captured (Time, Folder, Id), so a later step knows which side is newer.
-    return [pscustomobject]@{ Store = $Store; Sources = (New-PathMap); Applied = $null }
+    return [pscustomobject]@{ Store = $Store; Sources = (New-PathMap); Applied = @{} }
 }
 
 function Get-CaptureTime($Value) {
@@ -32,11 +32,11 @@ function Get-PathSource($Context, [string]$Parent, [string]$Path, [string]$Paren
     $log = Invoke-Git -Arguments @('log', '-1', '--format=%H %ct', $Parent, '--', $Path) -Environment @{ GIT_LITERAL_PATHSPECS = '1' } -AllowFailure
     $parts = $log.Output.Trim().Split([char]' ')
     if ($log.ExitCode -eq 0 -and $parts.Count -eq 2) {
-        if ($null -eq $Context.Applied) {
-            $Context.Applied = @{}
-            foreach ($r in @(Get-AllRecords $Context.Store)) { if ($r.status -eq 'applied' -and $r.commit) { $Context.Applied[$r.commit] = $r } }
+        $commit = $parts[0]
+        if (-not $Context.Applied.ContainsKey($commit)) {
+            $Context.Applied[$commit] = @(Get-AllRecords $Context.Store ('"commit"\s*:\s*"' + $commit + '"') | Where-Object { $_.status -eq 'applied' }) | Select-Object -First 1
         }
-        $applied = $Context.Applied[$parts[0]]
+        $applied = $Context.Applied[$commit]
         if ($applied) {
             $source = [pscustomobject]@{ Time = (Get-CaptureTime $applied.updatedAt); Folder = $null; Id = $applied.id }
             $file = @($applied.files | Where-Object { $_.path -eq $Path }) | Select-Object -First 1
@@ -56,48 +56,85 @@ function Get-EmptyBlob {
     return $script:EmptyBlob
 }
 
-function Get-RecordTargets($Store, $Record) {
+function Get-RecordTargets($Record) {
     # path -> blob id the record gives the file ('deleted' for a deletion).
-    # The blobs were stored when the record was captured; if git has pruned
-    # them, they are rebuilt from the saved patch on top of the record's base.
-    # $null when neither is possible.
     $targets = New-PathMap
-    $needed = New-StringList
     foreach ($file in @($Record.files)) {
         if ([string]::IsNullOrWhiteSpace($file.path)) { continue }
-        if ($file.status -eq 'D') { $targets[$file.path] = 'deleted'; continue }
-        $targets[$file.path] = [string]$file.oid
-        $needed.Add([string]$file.oid)
+        if ($file.status -eq 'D') { $targets[$file.path] = 'deleted' } else { $targets[$file.path] = [string]$file.oid }
     }
-    if ($needed.Count -eq 0) { return , $targets }
-    $check = Invoke-Git -Arguments @('cat-file', '--batch-check') -InputText (($needed -join "`n") + "`n") -AllowFailure
-    if ($check.ExitCode -eq 0 -and $check.Output -notmatch 'missing') { return , $targets }
+    return , $targets
+}
 
+function Get-RecordLookup($Record, [string]$Parent, $Targets, [string[]]$Paths) {
+    # One git call for a whole record: whether its blobs still exist, and the
+    # entry (Mode/Oid) of each path in $Parent and in the record's base.
+    # Base = $null when the base is gone.
+    $lines = New-StringList
+    $oids = @($Targets.Values | Where-Object { $_ -ne 'deleted' })
+    foreach ($oid in $oids) { $lines.Add($oid) }
+    foreach ($p in $Paths) { $lines.Add("${Parent}:$p") }
+    $base = [string]$Record.baseSha
+    if ($base) {
+        $lines.Add($base)
+        foreach ($p in $Paths) { $lines.Add("${base}:$p") }
+    }
+    $r = Invoke-Git -Arguments @('cat-file', '--batch-check=%(objectmode) %(objectname) %(objecttype)') -InputText (($lines -join "`n") + "`n")
+    $out = @($r.Output -split "`n")
+    if ($out.Count -lt $lines.Count) { throw "git cat-file answered $($out.Count) of $($lines.Count) lookups." }
+    # One answer line per asked line: "<mode> <oid> <type>", or "<asked> missing".
+    $found = @(for ($n = 0; $n -lt $lines.Count; $n++) {
+        $f = $out[$n].Split([char]' ')
+        if ($out[$n] -ceq "$($lines[$n]) missing" -or $f.Count -ne 3) { $null }
+        else { [pscustomobject]@{ Mode = $f[0]; Oid = $f[1]; Type = $f[2] } }
+    })
+    $result = [pscustomobject]@{ TargetsOk = $true; Parent = (New-PathMap); Base = $null }
+    $n = 0
+    foreach ($oid in $oids) { if (-not $found[$n]) { $result.TargetsOk = $false }; $n++ }
+    foreach ($p in $Paths) {
+        $e = $found[$n]; $n++
+        if ($e -and $e.Type -ne 'tree') { $result.Parent[$p] = [pscustomobject]@{ Path = $p; Mode = $e.Mode; Oid = $e.Oid } }
+    }
+    if ($base -and $found[$n]) {
+        $result.Base = New-PathMap
+        foreach ($p in $Paths) {
+            $n++
+            $e = $found[$n]
+            if ($e -and $e.Type -ne 'tree') { $result.Base[$p] = [pscustomobject]@{ Path = $p; Mode = $e.Mode; Oid = $e.Oid } }
+        }
+    }
+    return $result
+}
+
+function Restore-RecordTargets($Store, $Record, $Targets) {
+    # The record's blobs were pruned by git: rebuild them from the saved
+    # patch on top of the record's base. $false when that is not possible.
     $patch = Get-PatchFilePath $Store $Record
-    if (-not $Record.baseSha -or -not $patch -or -not [System.IO.File]::Exists($patch)) { return $null }
+    if (-not $Record.baseSha -or -not $patch -or -not [System.IO.File]::Exists($patch)) { return $false }
     $tempIndex = New-TempFilePath '.index'
     $indexEnv = @{ GIT_INDEX_FILE = $tempIndex }
     try {
-        if ((Invoke-Git -Arguments @('read-tree', $Record.baseSha) -Environment $indexEnv -AllowFailure).ExitCode -ne 0) { return $null }
-        if ((Invoke-Git -Arguments @('apply', '--cached', '--whitespace=nowarn', $patch) -Environment $indexEnv -AllowFailure).ExitCode -ne 0) { return $null }
-        foreach ($path in @($targets.Keys)) {
-            if ($targets[$path] -eq 'deleted') { continue }
+        if ((Invoke-Git -Arguments @('read-tree', $Record.baseSha) -Environment $indexEnv -AllowFailure).ExitCode -ne 0) { return $false }
+        if ((Invoke-Git -Arguments @('apply', '--cached', '--whitespace=nowarn', $patch) -Environment $indexEnv -AllowFailure).ExitCode -ne 0) { return $false }
+        foreach ($path in @($Targets.Keys)) {
+            if ($Targets[$path] -eq 'deleted') { continue }
             $entry = Get-IndexEntry $path $indexEnv $script:RepoRoot
-            if (-not $entry) { return $null }
-            $targets[$path] = $entry.Oid
+            if (-not $entry) { return $false }
+            $Targets[$path] = $entry.Oid
         }
-        return , $targets
+        return $true
     } finally {
         Remove-TempIndex $tempIndex
     }
 }
 
 function Merge-RecordFiles {
-    # Merge each file of the record into the temporary index (which holds
-    # $Parent). Returns an error message or $null.
-    param($Context, $Record, [string]$Parent, $ParentEntries, $Targets, [hashtable]$IndexEnv, $Warnings)
-    $baseEntries = $null
-    if ($Record.baseSha) { try { $baseEntries = Get-TreeEntries $Record.baseSha } catch { } }
+    # Decide the merged content of each file of the record on top of $Parent.
+    # Returns the index lines to write (update-index -z --index-info) and the
+    # resulting changes; writes nothing itself.
+    param($Context, $Record, [string]$Parent, $ParentEntries, $BaseEntries, $Targets, $Warnings)
+    $baseEntries = $BaseEntries
+    $changes = [System.Collections.Generic.List[object]]::new()
     $recordTime = Get-CaptureTime $Record.updatedAt
     $lines = New-Object System.Text.StringBuilder
     $won = New-StringList; $merged = New-StringList; $lost = New-StringList; $foreign = New-StringList
@@ -147,6 +184,9 @@ function Merge-RecordFiles {
             }
         }
         if ($result -eq $parentOid) { continue }
+        $status = 'M'
+        if ($result -eq 'deleted') { $status = 'D' } elseif ($parentOid -eq 'deleted') { $status = 'A' }
+        $changes.Add([pscustomobject]@{ Status = $status; Path = $path; FromBump = $false })
         $time = $recordTime
         if ($Context.Sources.ContainsKey($path) -and $Context.Sources[$path].Time -gt $time) { $time = $Context.Sources[$path].Time }
         $folder = $null
@@ -165,22 +205,18 @@ function Merge-RecordFiles {
     if ($merged.Count -gt 0) { $Warnings.Add("$($merged -join ', ') also changed in a newer capture; where both changed the same lines, the newer lines were kept and this record's other edits were merged in.") }
     if ($lost.Count -gt 0) { $Warnings.Add("$($lost -join ', ') was captured again later in the same folder, so that newer version (which already holds this record's edits) is kept.") }
     if ($foreign.Count -gt 0) { $Warnings.Add("$($foreign -join ', ') overlap a record captured in another folder, which could not see this record's edits: check those lines.") }
-    if ($lines.Length -eq 0) { return $null }
-    $apply = Invoke-Git -Arguments @('update-index', '-z', '--index-info') -Environment $IndexEnv -InputText $lines.ToString() -AllowFailure
-    if ($apply.ExitCode -ne 0) {
-        $message = $apply.Error.Trim()
-        if (-not $message) { $message = $apply.Output.Trim() }
-        return "could not be written on top of the commits before it ($message)"
-    }
-    return $null
+    return [pscustomobject]@{ Lines = $lines; Changes = $changes }
 }
 
 function New-RecordTree {
     # Merge one record into $Parent in a temporary index, then write the
-    # record's version bump into every version file. Nothing outside the
-    # object database is written. Tree = $null means nothing is left to
-    # commit. $Context (New-MergeContext) is shared by the steps of one plan.
-    param($Store, $Record, [string]$Parent, [string]$TempIndex, $Context)
+    # record's version bump. Nothing outside the object database and the
+    # temporary index is written. Tree = $null means nothing is left to
+    # commit (the index is then unchanged). $Context (New-MergeContext) is
+    # shared by the steps of one plan. $ParentState (Tree, Version) says the
+    # temporary index already holds $Parent, as it does between the steps of
+    # a plan; without it the index is (re)filled from $Parent.
+    param($Store, $Record, [string]$Parent, [string]$TempIndex, $Context, $ParentState)
     $result = [pscustomobject]@{
         Tree       = $null
         ParentTree = $null
@@ -192,52 +228,62 @@ function New-RecordTree {
     }
     if (-not $Context) { $Context = New-MergeContext $Store }
     $indexEnv = @{ GIT_INDEX_FILE = $TempIndex }
-    Remove-TempIndex $TempIndex
-    [void](Invoke-Git -Arguments @('read-tree', $Parent) -Environment $indexEnv)
-    $result.ParentTree = (Invoke-Git -Arguments @('rev-parse', "$Parent^{tree}")).Output.Trim()
-    $parentEntries = Get-TreeEntries $Parent
-    $result.OldVersion = Get-VersionFromEntries $parentEntries
+    if ($ParentState) {
+        $result.ParentTree = $ParentState.Tree
+        $result.OldVersion = $ParentState.Version
+    } else {
+        Remove-TempIndex $TempIndex
+        [void](Invoke-Git -Arguments @('read-tree', $Parent) -Environment $indexEnv)
+        $result.ParentTree = (Invoke-Git -Arguments @('rev-parse', "$Parent^{tree}")).Output.Trim()
+        $result.OldVersion = Get-VersionAt $Parent
+    }
     $result.NewVersion = $result.OldVersion
 
-    $targets = Get-RecordTargets $Store $Record
-    if ($null -eq $targets) {
+    $targets = Get-RecordTargets $Record
+    $paths = @(@($targets.Keys) + $script:VersionFileName | Sort-Object -Unique)
+    $lookup = Get-RecordLookup $Record $Parent $targets $paths
+    if (-not $lookup.TargetsOk -and -not (Restore-RecordTargets $Store $Record $targets)) {
         $result.Conflict = 'has lost its saved snapshot (the patch file or its git objects are gone)'
         return $result
     }
-    $conflict = Merge-RecordFiles -Context $Context -Record $Record -Parent $Parent -ParentEntries $parentEntries -Targets $targets -IndexEnv $indexEnv -Warnings $result.Warnings
-    if ($conflict) { $result.Conflict = $conflict; return $result }
-
-    $tree = (Invoke-Git -Arguments @('write-tree') -Environment $indexEnv).Output.Trim()
-    if ($tree -eq $result.ParentTree) { return $result }
+    $merge = Merge-RecordFiles -Context $Context -Record $Record -Parent $Parent -ParentEntries $lookup.Parent -BaseEntries $lookup.Base -Targets $targets -Warnings $result.Warnings
+    if ($merge.Lines.Length -eq 0) { return $result }
+    $changes = $merge.Changes
 
     if ($result.OldVersion -and ($Record.bump -eq 'patch' -or $Record.bump -eq 'minor')) {
         $newVersion = Step-Version $result.OldVersion $Record.bump
-        $entry = Get-IndexEntry $script:VersionFileName $indexEnv $script:RepoRoot
-        if ($entry) {
-            $blob = Get-BlobText $entry.Oid
+        # The version file as this commit leaves it: the record's merged one, else the parent's.
+        $versionOid = $null; $versionMode = '100644'
+        if ($lookup.Parent.ContainsKey($script:VersionFileName)) { $versionOid = $lookup.Parent[$script:VersionFileName].Oid; $versionMode = $lookup.Parent[$script:VersionFileName].Mode }
+        $own = [regex]::Match($merge.Lines.ToString(), '(?:^|\x00)(\d+) ([0-9a-f]{40})\t' + [regex]::Escape($script:VersionFileName) + '\x00')
+        if ($own.Success) { $versionMode = $own.Groups[1].Value; $versionOid = $own.Groups[2].Value }
+        if ($versionOid -and $versionOid -ne ('0' * 40)) {
+            $blob = Get-BlobText $versionOid
             if (-not $blob.RoundTrips) {
                 $result.Warnings.Add("$($script:VersionFileName) is not plain UTF-8; its version number was not updated.")
             } else {
                 $text = Set-VersionInText $blob.Text $newVersion
                 if ($text -cne $blob.Text) {
                     $oid = New-BlobFromText $text $blob.Bom
-                    [void](Invoke-Git -Arguments @('update-index', '--cacheinfo', "$($entry.Mode),$oid,$($script:VersionFileName)") -Environment $indexEnv)
+                    [void]$merge.Lines.Append("$versionMode $oid`t$($script:VersionFileName)" + [char]0)
+                    if (-not @($changes | Where-Object { $_.Path -eq $script:VersionFileName })) {
+                        $changes.Add([pscustomobject]@{ Status = 'M'; Path = $script:VersionFileName; FromBump = $true })
+                    }
                 }
             }
         }
         $result.NewVersion = $newVersion
-        $tree = (Invoke-Git -Arguments @('write-tree') -Environment $indexEnv).Output.Trim()
     }
-    $result.Tree = $tree
 
-    $listed = New-PathSet
-    foreach ($f in @($Record.files)) { [void]$listed.Add($f.path) }
-    $diff = Invoke-Git -Arguments @('diff-tree', '-r', '--no-renames', '--name-status', '-z', $result.ParentTree, $tree)
-    $tokens = @(Split-Records $diff.Output ([char]0))
-    $changes = for ($i = 0; $i + 1 -lt $tokens.Count; $i += 2) {
-        $path = $tokens[$i + 1]
-        [pscustomobject]@{ Status = $tokens[$i].Substring(0, 1); Path = $path; FromBump = ((Test-VersionFilePath $path) -and -not $listed.Contains($path)) }
+    $apply = Invoke-Git -Arguments @('update-index', '-z', '--index-info') -Environment $indexEnv -InputText $merge.Lines.ToString() -AllowFailure
+    if ($apply.ExitCode -ne 0) {
+        $message = $apply.Error.Trim()
+        if (-not $message) { $message = $apply.Output.Trim() }
+        $result.Conflict = "could not be written on top of the commits before it ($message)"
+        $result.NewVersion = $result.OldVersion
+        return $result
     }
+    $result.Tree = (Invoke-Git -Arguments @('write-tree') -Environment $indexEnv).Output.Trim()
     $result.Changes = @($changes)
     return $result
 }

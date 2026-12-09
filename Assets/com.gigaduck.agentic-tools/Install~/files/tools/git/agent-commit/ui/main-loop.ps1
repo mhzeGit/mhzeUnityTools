@@ -52,12 +52,46 @@ function Invoke-MainKey($State, [string]$Key) {
     }
 }
 
+function Read-MainKey($State) {
+    # Show the main screen and wait for a key. While no key is pressed, the
+    # rest of the state and the selection's commit plan load in small steps,
+    # so a key is never kept waiting for more than one step.
+    if (-not $script:InputIsConsole) {
+        # Scripted input: do the same background work, all of it, before each key.
+        while (Invoke-UiBackgroundStep $State) { }
+        Show-MainScreen $State
+        return Read-UiKey
+    }
+    Show-MainScreen $State
+    $dirty = $false
+    $drawn = [System.Diagnostics.Stopwatch]::StartNew()
+    while (-not [Console]::KeyAvailable) {
+        $work = $null
+        try { $work = Invoke-UiBackgroundStep $State } catch { $State.Message = "Error: $($_.Exception.Message)"; $State.MessageColor = 'Red'; $dirty = $true }
+        if ($work -eq 'screen') { $dirty = $true }
+        if ($dirty -and ($work -ne 'screen' -or $drawn.ElapsedMilliseconds -ge 300)) {
+            Show-MainScreen $State
+            $dirty = $false
+            $drawn.Restart()
+        }
+        if (-not $work) { Start-Sleep -Milliseconds 30 }
+    }
+    return Read-UiKey
+}
+
 function Start-Interactive($Store) {
     $state = New-UiState $Store
     Update-UiState $state
+    try {
+        Start-InteractiveLoop $state
+    } finally {
+        Stop-UiBackground $state
+    }
+}
+
+function Start-InteractiveLoop($state) {
     while ($true) {
-        Show-MainScreen $state
-        $key = Read-UiKey
+        $key = Read-MainKey $state
         if ($key -eq 'q' -or $key -eq 'esc' -or $key -eq 'eof') { return }
         try {
             Invoke-MainKey $state $key

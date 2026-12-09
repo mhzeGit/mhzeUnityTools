@@ -67,6 +67,12 @@ class Repo:
         assert code == 0 and "READY" in out, out
         return int(out.split("Record #")[1].split()[0])
 
+    def picker(self, keys):
+        # The interactive picker with scripted keys (one per line, as Read-UiKey takes them).
+        cmd = [PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(self.root / "tools" / "git" / "agent-commit.ps1"), "menu"]
+        r = subprocess.run(cmd, cwd=self.root, input="\n".join(keys) + "\n", capture_output=True, text=True, timeout=180, encoding="utf-8")
+        return r.returncode, r.stdout + r.stderr
+
     def finalize(self, *ids):
         args = ["finalize", "-NoPush"] + (["-Ids", ",".join(map(str, ids))] if ids else ["-All"])
         return self.tool(*args)
@@ -227,6 +233,45 @@ class VirtualCommitMerge(unittest.TestCase):
         for name in ("doc.md", "data.bin", "b.txt"):
             self.assertEqual(r.head(name), r.read(name), name)
         self.assertEqual(r.version(), "1.1.0")
+
+    def test_picker_select_all_review_and_commit(self):
+        # A, Enter, C in the picker: the plan built in the background before Enter is the one committed.
+        r = self.repo
+        r.edit("doc.md", "line 5\n", "line 5 by A\n")
+        a = r.prepare("a", ["doc.md"])
+        r.edit("doc.md", "line 5 by A\n", "line 5 by A\nline 5b by B\n")
+        r.write("data.bin", b"\0B")
+        b = r.prepare("b", ["doc.md", "data.bin"])
+        code, out = r.picker(["a", "enter", "c", "", "q"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("Review: 2 commit(s)", out)
+        self.assertIn("Committed locally", out)
+        records = r.records()
+        self.assertEqual((records[a]["status"], records[b]["status"]), ("applied", "applied"), out)
+        self.assertEqual(r.head("doc.md"), r.read("doc.md"))
+        self.assertEqual(r.head("data.bin"), b"\0B")
+        self.assertEqual(r.version(), "1.0.2")
+
+    def test_picker_review_sees_a_record_reprepared_after_selection(self):
+        # The selection's plan is built in the background; a record re-prepared before Enter must not
+        # commit its old snapshot.
+        r = self.repo
+        r.edit("doc.md", "line 5\n", "line 5 v1\n")
+        a = r.prepare("a", ["doc.md"])
+        cmd = [PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(r.root / "tools" / "git" / "agent-commit.ps1"), "menu"]
+        proc = subprocess.Popen(cmd, cwd=r.root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, encoding="utf-8")
+        try:
+            proc.stdin.write("space\n")  # select #a; its plan (v1) is built before the next key is read
+            proc.stdin.flush()
+            r.edit("doc.md", "line 5 v1\n", "line 5 v2\n")
+            r.prepare("a", ["doc.md"])
+            out, _ = proc.communicate("enter\nc\n\nq\n", timeout=180)
+        finally:
+            proc.kill()
+        self.assertEqual(proc.returncode, 0, out)
+        self.assertEqual(r.records()[a]["status"], "applied", out)
+        self.assertIn(b"line 5 v2", r.head("doc.md"))
 
 
 if __name__ == "__main__":

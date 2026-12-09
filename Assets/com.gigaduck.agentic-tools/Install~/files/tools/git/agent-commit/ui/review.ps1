@@ -3,8 +3,11 @@
 # Loaded by agent-commit.ps1.
 
 function Invoke-Review($State) {
-    $ids = @($State.Selected)
-    if ($ids.Count -eq 0 -and $State.Records.Count -gt 0) { $ids = @($State.Records[$State.Cursor].id) }
+    $ids = @(Get-UiSelection $State | ForEach-Object { $_.id })
+    Clear-Ui
+    Write-Host '  Preparing the review...' -ForegroundColor DarkGray
+    # Records an agent re-prepared meanwhile are picked up here; the plan
+    # built in the background is used only if nothing changed since.
     Update-UiState $State
     $chosen = @($State.Records | Where-Object { $ids -contains $_.id })
     if ($chosen.Count -eq 0) {
@@ -14,11 +17,11 @@ function Invoke-Review($State) {
     $problem = Get-RepoProblem
     if ($problem) { $State.Message = $problem; $State.MessageColor = 'Red'; return }
 
-    Clear-Ui
-    $fetchOk = Invoke-Fetch $State.Remote
+    $fetchOk = Wait-UiFetch $State
     $remote = Get-RemoteInfo
-    Write-Host '  Building the commits...' -ForegroundColor DarkGray
-    $plan = New-CommitPlan -Store $State.Store -Records $chosen
+    $State.Remote = $remote
+    $State.RemoteFresh = $true
+    $plan = Wait-UiPlan $State $chosen
     Clear-Ui
     Write-Plan $State.Store $plan $remote $State.Records $fetchOk
 
@@ -44,6 +47,8 @@ function Invoke-Review($State) {
     }
     $ok = Invoke-PlanExecution $State.Store $plan $remote ($choice -eq 'y')
     $State.Selected.Clear()
+    $State.Plan = $null
+    $State.PlanKey = ''
     Wait-AnyKey
     Update-UiState $State
     if ($ok) { $State.Message = 'Done.'; $State.MessageColor = 'Green' }
@@ -51,7 +56,7 @@ function Invoke-Review($State) {
 
 function Invoke-PushLocalCommits($State) {
     Clear-Ui
-    $fetchOk = Invoke-Fetch $State.Remote
+    $fetchOk = Wait-UiFetch $State
     $remote = Get-RemoteInfo
     if (-not $remote.Remote) { $State.Message = 'No git remote is configured.'; return }
     if ($remote.Ahead -eq 0 -and $remote.TrackingExists) { $State.Message = 'There are no local commits to push.'; $State.MessageColor = 'DarkGray'; return }
