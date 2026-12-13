@@ -105,8 +105,10 @@ namespace Gigaduck.AgenticTools.AgentPlay
                 _sampler = go.AddComponent<FrameSampler>();
             }
 
-            // Agents look where they walk and at what matters, like players (AgentPlayAttention); -agent-attention off|movement|auto.
             string[] args = Environment.GetCommandLineArgs();
+            _mute = Array.IndexOf(args, "-agent-audio") < 0;
+
+            // Agents look where they walk and at what matters, like players (AgentPlayAttention); -agent-attention off|movement|auto.
             int at = Array.IndexOf(args, "-agent-attention");
             if (at >= 0 && at + 1 < args.Length && Enum.TryParse(args[at + 1], true, out AgentPlayAttention.Mode mode)) AgentPlayAttention.Current = mode;
             AgentPlayAttention.Create();
@@ -117,6 +119,41 @@ namespace Gigaduck.AgenticTools.AgentPlay
         private sealed class FrameSampler : MonoBehaviour
         {
             private void Update() => Sample(Time.unscaledDeltaTime);
+            private void LateUpdate() { if (_mute) KeepSilent(); }
+        }
+
+        // ------------------------------------------------------------------ mute: agents need no sound (-agent-audio keeps it)
+
+        /// <summary>
+        /// Empties the finished mix on the listener. The game's own volume, pause and playback state stay untouched
+        /// (AudioListener.volume would be overwritten by the game's settings and fades), so it behaves exactly as with sound.
+        /// </summary>
+        private sealed class Silencer : MonoBehaviour
+        {
+            private void OnAudioFilterRead(float[] data, int channels) { if (_silent) Array.Clear(data, 0, data.Length); }
+        }
+
+        private static bool _mute;
+        private static volatile bool _silent;
+        private static AudioListener _listener;
+        private static Silencer _silencer;
+
+        private static void KeepSilent()
+        {
+            // A Content Studio take records the mix, so it gets the sound back while it runs.
+            _silent = ContentStudio.Active == null || !ContentStudio.Active.WantsAudio;
+            if (_listener == null || !_listener.isActiveAndEnabled)
+            {
+                _listener = UnityEngine.Object.FindObjectsByType<AudioListener>(FindObjectsSortMode.None).FirstOrDefault(l => l.isActiveAndEnabled);
+                _silencer = _listener != null ? _listener.GetComponent<Silencer>() : null;
+                if (_listener == null) return;
+            }
+
+            // It must stay the last filter: one the game adds later can add sound of its own.
+            if (_silencer != null && _silencer.GetComponentIndex() == _listener.gameObject.GetComponentCount() - 1) return;
+            if (!_silent) return; // not in a take: the recorder's own tap sits last
+            if (_silencer != null) UnityEngine.Object.Destroy(_silencer);
+            _silencer = _listener.gameObject.AddComponent<Silencer>();
         }
 
         private static FrameSampler _sampler;

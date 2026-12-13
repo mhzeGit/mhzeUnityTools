@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.3 - 2026-12-13
+
+- Agent players are muted. The finished mix is emptied at the active AudioListener, so the game's own volume, fades and
+  playback state stay as a player's. `agentplay.py start NAME --audio` plays the sound, for a check of the sound itself;
+  a Content Studio take that records sound gets it back by itself while it runs.
+
 ## 1.9.2 - 2026-12-09
 
 - The Virtual Commit picker reacts to keys at once. Records show immediately; drift, unlisted files, remote, version and

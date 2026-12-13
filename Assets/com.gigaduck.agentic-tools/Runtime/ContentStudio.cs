@@ -43,6 +43,9 @@ namespace Gigaduck.AgenticTools.AgentPlay
         /// <summary>Game seconds since the running take began (frames / fps in an offline take).</summary>
         public float TakeTime => _offline ? _frames / (float)_fps : Time.realtimeSinceStartup - _began;
 
+        /// <summary>The take records sound, so a muted agent player plays it while the take runs.</summary>
+        internal bool WantsAudio => _wantAudio;
+
         private string _id, _folder, _ffmpeg, _solo;
         private int _w, _h, _fps, _crf, _frames, _emitted, _maxFrames;
         private bool _offline, _wantUi, _wantAudio, _flip, _stopping, _finished, _audioOffline, _staged;

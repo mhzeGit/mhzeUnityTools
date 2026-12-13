@@ -77,7 +77,8 @@ folder for a game that supports a save override).
 Players run in a real window (it does not take the keyboard focus), so the game draws and presents its frames exactly as
 for a player: overlay UI, zooms, effects, frame pacing. `--batchmode` runs without a window (overlay UI is never drawn, so
 pictures and videos miss it; only for quick logic checks); `--headless` has no GPU: lightest, for logic only; it cannot take
-pictures. Recordings capture the finished screen (what the player sees, UI included); walking ops press the movement keys,
+pictures. Players are muted: `start --audio` plays the sound, only for a check of the sound itself (the mix is emptied at the
+listener, so volumes and playback state in the game stay real; a Content Studio take gets its sound by itself). Recordings capture the finished screen (what the player sees, UI included); walking ops press the movement keys,
 so the game's speed, collisions and movement locks apply. A walk result has `path` (the corners walked) and `trail`
 (where the player was every half second), and stops with a reason when the player is moved away (a death, a teleport);
 `walk {direct: true}` keeps to the straight line instead of the shortest path (a lane beside a hazard). Keys are pressed
