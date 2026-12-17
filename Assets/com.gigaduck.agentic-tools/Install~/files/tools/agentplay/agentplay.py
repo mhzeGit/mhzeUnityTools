@@ -525,10 +525,10 @@ def run_quiet(cmd, cwd=None, timeout=600):
 
 
 def dllcheck_tool():
-    """Compile tools/agentplay/DllCheck.cs once (and again when it changes) with Unity's bundled .NET 8."""
+    """Compile tools/agentplay/DllCheck.cs once (and again when it changes) with Unity's bundled .NET (8 or later)."""
     source = Path(__file__).with_name("DllCheck.cs")
     out = TOOLS / "DllCheck.dll"
-    digest = hashlib.sha256(source.read_bytes()).hexdigest()[:12]
+    digest = hashlib.sha256(source.read_bytes() + b"rollForward=Major").hexdigest()[:12]
     marker = TOOLS / "DllCheck.stamp"
     if out.exists() and marker.exists() and marker.read_text() == digest:
         return out
@@ -542,7 +542,7 @@ def dllcheck_tool():
     if proc.returncode != 0:
         fail("DllCheck did not compile:\n" + proc.stdout[-2000:])
     (TOOLS / "DllCheck.runtimeconfig.json").write_text(json.dumps(
-        {"runtimeOptions": {"tfm": "net8.0", "rollForward": "LatestMinor",
+        {"runtimeOptions": {"tfm": "net8.0", "rollForward": "Major",  # Unity 6000.7 bundles only .NET 10
                             "framework": {"name": "Microsoft.NETCore.App", "version": version}}}), encoding="utf-8")
     marker.write_text(digest)
     return out

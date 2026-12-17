@@ -4,7 +4,7 @@ Agents test in their own standalone player, so several can run at once while the
 Play Mode only under the claim, few big tests, ask once, one shared build) is in [`TESTING.md`]({{DOCS_TO_RULES}}/TESTING.md).
 Everything goes through `python tools/agentplay/agentplay.py` (Windows, Python 3.9+, Unity installed by the Hub). The player side
 comes from the Agentic Tools package: `AgentPlayBuild` (builds the player with the `AGENT_PLAY` define), `AgentPlayShaders`
-(drops shader variants a play-test does not need) and the `AgentPlayHarness` command server compiled into that player.
+(a dry-run shader variant report; the build keeps every variant) and the `AgentPlayHarness` command server compiled into that player.
 
 ## Quick recipes (read this first)
 
@@ -293,8 +293,8 @@ inspecting an existing build.
 It is a normal (non-Development) build with the `AGENT_PLAY` define, which compiles the harness in. A Development build opens a
 player-connection port for the profiler: Windows Firewall then asks about every new build folder, and in Connect mode the player
 attaches to the open editor. So the player opens no network port, and `player.log` stack traces have no line numbers. The player
-uses DX12 only, and `AgentPlayShaders` drops some shader variants (non-cascade shadows, LOD crossfade, soft shadows off, cookies
-off): LODs pop instead of fading. Real builds never set `AGENTPLAY_BUILD`, so they keep every variant.
+uses DX12 only and keeps every shader variant: since Unity 6000.7 a player draws nothing for a material whose exact variant
+was stripped (no nearest-variant fallback), so the extra stripping earlier versions did left whole scenes black or empty.
 
 ## Project extensions
 

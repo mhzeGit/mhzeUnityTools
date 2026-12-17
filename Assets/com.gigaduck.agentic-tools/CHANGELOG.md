@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.4 - 2026-12-17
+
+- The agent player build keeps every shader variant. Since Unity 6000.7 a player draws nothing for a material whose exact
+  variant is missing, so the extra stripping (non-cascade main light shadows, LOD cross-fade, soft shadows off, cookies
+  off) made every lit object invisible in scenes without realtime soft shadows or cookies: agent videos showed black rooms.
+  `AgentPlayShaders` is now only the dry-run variant report.
+- Script-only patches work with Unity 6000.7, which bundles only .NET 10: DllCheck runs with `rollForward: Major`.
+
 ## 1.9.3 - 2026-12-13
 
 - Agent players are muted. The finished mix is emptied at the active AudioListener, so the game's own volume, fades and
