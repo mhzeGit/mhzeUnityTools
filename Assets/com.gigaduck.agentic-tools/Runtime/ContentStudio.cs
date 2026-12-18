@@ -945,7 +945,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
 
         // ------------------------------------------------------------------ audio: 32-bit float WAV
 
-        private sealed class WavWriter
+        internal sealed class WavWriter
         {
             private readonly FileStream _fs;
             private readonly BinaryWriter _bw;

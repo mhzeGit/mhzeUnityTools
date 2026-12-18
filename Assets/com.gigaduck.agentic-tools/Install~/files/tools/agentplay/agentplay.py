@@ -810,7 +810,7 @@ def start_job(job):
     tool's time limit); its output and a last line `[agentplay exit N]` go to JOB.txt, which `wait JOB` reads."""
     path = job_file(job)
     pidf = path.with_suffix(".pid")
-    exe = Path(sys.executable).name
+    exe = "python"  # by its start: the Microsoft Store's python.exe runs as python3.12.exe
     try:
         old = int(pidf.read_text().split()[0])
     except (OSError, ValueError, IndexError):

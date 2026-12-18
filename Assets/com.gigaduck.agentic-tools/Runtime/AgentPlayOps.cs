@@ -119,7 +119,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
         private sealed class FrameSampler : MonoBehaviour
         {
             private void Update() => Sample(Time.unscaledDeltaTime);
-            private void LateUpdate() { if (_mute) KeepSilent(); }
+            private void LateUpdate() { if (_mute || AgentPlayRecorder.WantsSound) KeepSilent(); }
         }
 
         // ------------------------------------------------------------------ mute: agents need no sound (-agent-audio keeps it)
@@ -130,7 +130,11 @@ namespace Gigaduck.AgenticTools.AgentPlay
         /// </summary>
         private sealed class Silencer : MonoBehaviour
         {
-            private void OnAudioFilterRead(float[] data, int channels) { if (_silent) Array.Clear(data, 0, data.Length); }
+            private void OnAudioFilterRead(float[] data, int channels)
+            {
+                AgentPlayRecorder.Hear(data, channels); // a recording with sound hears the mix before it is emptied
+                if (_silent) Array.Clear(data, 0, data.Length);
+            }
         }
 
         private static bool _mute;
@@ -141,7 +145,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
         private static void KeepSilent()
         {
             // A Content Studio take records the mix, so it gets the sound back while it runs.
-            _silent = ContentStudio.Active == null || !ContentStudio.Active.WantsAudio;
+            _silent = _mute && (ContentStudio.Active == null || !ContentStudio.Active.WantsAudio);
             if (_listener == null || !_listener.isActiveAndEnabled)
             {
                 _listener = UnityEngine.Object.FindObjectsByType<AudioListener>(FindObjectsSortMode.None).FirstOrDefault(l => l.isActiveAndEnabled);
@@ -151,7 +155,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
 
             // It must stay the last filter: one the game adds later can add sound of its own.
             if (_silencer != null && _silencer.GetComponentIndex() == _listener.gameObject.GetComponentCount() - 1) return;
-            if (!_silent) return; // not in a take: the recorder's own tap sits last
+            if (!_silent && !AgentPlayRecorder.WantsSound) return; // not in a take: the take's own tap sits last
             if (_silencer != null) UnityEngine.Object.Destroy(_silencer);
             _silencer = _listener.gameObject.AddComponent<Silencer>();
         }
@@ -296,6 +300,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
                     if (c.ContainsKey("flip")) o.Flip = B(c, "flip", false);
                     if (c.ContainsKey("screen_flip")) o.ScreenFlip = B(c, "screen_flip", false);
                     o.Source = S(c, "source", "screen");
+                    o.Sound = B(c, "sound", false);
                     o.Folder = Path.Combine(_out ?? Directory.GetCurrentDirectory(), "recordings", o.Id);
                     string error = AgentPlayRecorder.Begin(o, out AgentPlayRecorder started);
                     if (error != null) { fail(error); yield break; }

@@ -37,6 +37,8 @@ namespace Gigaduck.AgenticTools.AgentPlay
             /// <summary>"screen" (default): the finished frame the player sees, every camera, overlay UI and effect included;
             /// "camera": re-render <see cref="CameraProvider"/> alone (no overlay UI; for a picture of one camera).</summary>
             public string Source = "screen";
+            /// <summary>Also keep the game's sound (<c>audio.wav</c>, joined to the video when it is finished). The player stays muted.</summary>
+            public bool Sound;
         }
 
         /// <summary>The running recording, or null.</summary>
@@ -81,6 +83,10 @@ namespace Gigaduck.AgenticTools.AgentPlay
         private readonly StringBuilder _ffmpegErr = new StringBuilder();
         private StreamWriter _events;
         private const int MaxQueued = 24;
+        private ContentStudio.WavWriter _wav;
+        private readonly List<float> _heard = new List<float>(48000);
+        private readonly Stopwatch _soundClock = new Stopwatch();
+        private long _soundFrames;
 
         // ------------------------------------------------------------------ control
 
@@ -141,6 +147,11 @@ namespace Gigaduck.AgenticTools.AgentPlay
             if (_sink == "jpeg") Directory.CreateDirectory(Path.Combine(o.Folder, "frames"));
             _worker = new Thread(Work) { IsBackground = true, Name = "AgentPlayRecorder" };
             _worker.Start();
+            if (o.Sound)
+            {
+                _wav = new ContentStudio.WavWriter(Path.Combine(o.Folder, "audio.wav"), AudioSettings.outputSampleRate, 2);
+                _soundClock.Start();
+            }
             if (!string.IsNullOrEmpty(o.Label)) Event("label", o.Label);
         }
 
@@ -167,6 +178,8 @@ namespace Gigaduck.AgenticTools.AgentPlay
                 _finished = true;
                 try { _events?.Dispose(); } catch (IOException) { }
                 _events = null;
+                WriteSound();
+                _wav?.Close();
                 if (_rt != null) { _rt.Release(); Destroy(_rt); }
                 if (_screenRt != null) { _screenRt.Release(); Destroy(_screenRt); }
                 if (_syncTex != null) Destroy(_syncTex);
@@ -187,7 +200,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
                 ["video"] = _sink == "ffmpeg" ? "video.mp4" : null, ["fps"] = _o.Fps, ["width"] = _o.Width, ["height"] = _o.Height,
                 ["duration"] = Round(Elapsed), ["captured"] = _captured, ["frames"] = _sink == "ffmpeg" ? _emitted : _written,
                 ["dropped"] = _dropped, ["keyframes"] = KeyList(), ["flipped"] = _flip, ["readback"] = _useAsync ? "async" : "sync",
-                ["source"] = _source,
+                ["source"] = _source, ["sound"] = _wav != null ? "audio.wav" : null,
                 ["started"] = DateTime.Now.AddSeconds(-Elapsed).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
                 ["stopped"] = _finished,
             };
@@ -216,11 +229,52 @@ namespace Gigaduck.AgenticTools.AgentPlay
             lock (_gate) if (_sinkError != null) r["sinkError"] = _sinkError;
         }
 
+        // ------------------------------------------------------------------ sound
+
+        /// <summary>A recording that wants the game's sound is running.</summary>
+        internal static bool WantsSound { get { AgentPlayRecorder r = Active; return !ReferenceEquals(r, null) && r._wav != null && !r._stopping; } }
+
+        /// <summary>Audio thread: the finished mix of the active listener. The picture keeps real time, so the sound does too:
+        /// silence fills the time nobody listened (a scene load), and a block too many is left out when the sound clock runs fast.</summary>
+        internal static void Hear(float[] data, int channels)
+        {
+            AgentPlayRecorder r = Active;
+            if (ReferenceEquals(r, null) || r._wav == null || r._stopping || channels < 1) return;
+            lock (r._heard)
+            {
+                int frames = data.Length / channels;
+                long late = (long)(r._soundClock.Elapsed.TotalSeconds * r._wav.Rate) - frames - r._soundFrames, slack = r._wav.Rate * 3L / 20L;
+                if (late < -slack) return;
+                if (late > slack)
+                {
+                    r._soundFrames += late;
+                    for (long i = late * 2; i > 0; i--) r._heard.Add(0f);
+                }
+
+                for (int f = 0; f < frames; f++)
+                {
+                    r._heard.Add(data[f * channels]);
+                    r._heard.Add(data[f * channels + Math.Min(1, channels - 1)]);
+                }
+
+                r._soundFrames += frames;
+            }
+        }
+
+        private void WriteSound()
+        {
+            if (_wav == null) return;
+            float[] data;
+            lock (_heard) { data = _heard.ToArray(); _heard.Clear(); }
+            if (data.Length > 0) _wav.Write(data, 2);
+        }
+
         // ------------------------------------------------------------------ capture (main thread)
 
         private void LateUpdate()
         {
             if (_stopping) return;
+            WriteSound();
             float t = Time.realtimeSinceStartup - _began;
             if (t >= _o.MaxSeconds)
             {

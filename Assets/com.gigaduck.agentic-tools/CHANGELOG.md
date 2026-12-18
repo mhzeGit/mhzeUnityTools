@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10.0 - 2026-12-18
+
+- `agentplay.py record NAME start --sound` records the game's sound with the picture (AAC in the MP4). The player itself stays
+  muted: the finished mix is copied before it is emptied, and kept to the picture's clock (silence while a scene loads).
+- `agentplay.py wait JOB` no longer says "stopped from outside" about a job that is running: with Python from the Microsoft
+  Store the process is called `python3.12.exe`, not `python.exe` as recorded.
+
 ## 1.9.4 - 2026-12-17
 
 - The agent player build keeps every shader variant. Since Unity 6000.7 a player draws nothing for a material whose exact

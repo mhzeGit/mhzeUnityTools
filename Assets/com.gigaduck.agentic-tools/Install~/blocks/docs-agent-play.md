@@ -122,7 +122,7 @@ hotspots with `AgentPlayAttention.Hotspots` and says when the game has the view 
 ## Record video
 
 ```
-python tools/agentplay/agentplay.py record NAME start --label "what this shows"   # --fps 15 --res 960x540 --max-minutes 60
+python tools/agentplay/agentplay.py record NAME start --label "what this shows"   # --fps 15 --res 960x540 --max-minutes 60 --sound
 python tools/agentplay/agentplay.py record NAME mark "the door should open now"     # a caption at this moment
 python tools/agentplay/agentplay.py record NAME stop                                # encodes and stores it; prints the paths
 python tools/agentplay/agentplay.py video sheet last --from 30 --to 60             # what an agent looks at instead of the video
@@ -131,7 +131,8 @@ python tools/agentplay/agentplay.py video list | info ID | frame ID --at 42.5 [-
 
 The player captures the finished screen at the end of each frame (every camera, overlay UI, zooms; `record start --source
 camera` re-renders one camera instead), reads it back from the GPU without stalling and streams frames into ffmpeg on a worker
-thread (H.264 at a constant frame rate: a hitch repeats the last frame, so the video keeps real time). It also
+thread (H.264 at a constant frame rate: a hitch repeats the last frame, so the video keeps real time). `--sound` adds the
+game's finished mix, kept to the same clock, while the player stays muted. It also
 saves a JPEG keyframe every 2 s and logs events: every op the agent sends and its result, marks, the project's stage label and
 on-screen text when they change. `stop` makes a clean fast-start MP4 (the picture only: nothing is drawn over it), the events
 as `captions.vtt` beside it, chapters from the labels and an overview contact sheet, in `Builds/AgentPlay/videos/<id>/`
