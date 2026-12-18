@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.1 - 2026-12-18
+
+- Script-only patches work on Unity 6000.7 for real: 1.9.4 let DllCheck run on .NET 10 but still compiled it against .NET 8
+  files, which 6000.7 does not bundle, so the first patch after the update failed. It now uses the .NET Unity bundles.
+
 ## 1.10.0 - 2026-12-18
 
 - `agentplay.py record NAME start --sound` records the game's sound with the picture (AAC in the MP4). The player itself stays

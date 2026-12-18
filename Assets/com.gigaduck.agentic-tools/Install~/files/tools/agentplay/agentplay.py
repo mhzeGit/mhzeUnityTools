@@ -533,16 +533,17 @@ def dllcheck_tool():
     if out.exists() and marker.exists() and marker.read_text() == digest:
         return out
     TOOLS.mkdir(parents=True, exist_ok=True)
-    refs = sorted((dotnet_exe().parent / "packs" / "Microsoft.NETCore.App.Ref").glob("8.*/ref/net8.0/*.dll"))
-    if not refs:
-        fail(".NET 8 reference assemblies not found in Unity's .NET SDK")
-    version = refs[0].parts[-4]
+    packs = list((dotnet_exe().parent / "packs" / "Microsoft.NETCore.App.Ref").glob("*/ref/net*"))
+    if not packs:
+        fail("the .NET reference assemblies are not in Unity's .NET SDK")
+    pack = max(packs, key=lambda p: [int(n) for n in re.findall(r"\d+", p.parts[-3])])  # .NET 8 up to Unity 6000.6, 10 from 6000.7
+    refs, version = sorted(pack.glob("*.dll")), pack.parts[-3]
     proc = run_quiet([dotnet_exe(), "exec", csc_dll(), "/nologo", "/noconfig", "/nostdlib", "/target:exe", "/langversion:latest",
                       "/nullable:disable", "/out:" + str(out), *("/r:" + str(r) for r in refs), str(source)])
     if proc.returncode != 0:
         fail("DllCheck did not compile:\n" + proc.stdout[-2000:])
     (TOOLS / "DllCheck.runtimeconfig.json").write_text(json.dumps(
-        {"runtimeOptions": {"tfm": "net8.0", "rollForward": "Major",  # Unity 6000.7 bundles only .NET 10
+        {"runtimeOptions": {"tfm": pack.name, "rollForward": "Major",
                             "framework": {"name": "Microsoft.NETCore.App", "version": version}}}), encoding="utf-8")
     marker.write_text(digest)
     return out
