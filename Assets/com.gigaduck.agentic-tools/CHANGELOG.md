@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.4 - 2026-12-19
+
+- `interact`: when somebody stands in front of the object, the player steps round to the nearest place it is in plain view from
+  and tries again, as a person would. It used to give up ("could not get ... under the crosshair"), which made runs through
+  rooms with characters fail at random.
+
 ## 1.10.3 - 2026-12-19
 
 - A route's `until` step also ends when the segment's goal is reached. It used to sit out its whole timeout after the story

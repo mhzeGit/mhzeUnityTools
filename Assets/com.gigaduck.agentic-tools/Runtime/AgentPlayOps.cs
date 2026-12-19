@@ -810,15 +810,26 @@ namespace Gigaduck.AgenticTools.AgentPlay
 
             r["distance"] = Round(Vector3.Distance(cam.transform.position, Focus(go)));
             bool targeted = IsTargeted(go);
-            foreach (Vector3 point in AimPoints(go))
+            for (int look = 0; look < 2 && !targeted; look++)
             {
-                if (targeted) break;
-                string aimError = null;
-                var aim = new Dictionary<string, object>();
-                yield return AimAt(point, F(c, "tolerance", 1.2f), 2.5f, aim, e => aimError = e, () => IsTargeted(go));
-                if (aimError != null && aimError.Contains("does not follow")) { fail("interact: " + aimError); yield break; }
-                yield return null; // the interactor casts its ray in its own update
-                targeted = IsTargeted(go);
+                if (look == 1)
+                {
+                    // Somebody stands in front of it: step round to where it is in plain view, as a person would.
+                    if (!B(c, "approach", true) || !PlainView(go, cam, out Vector3 spot)) break;
+                    r["steppedRound"] = V(spot);
+                    yield return Walk(spot, 0.2f, 6f, new Dictionary<string, object>());
+                }
+
+                foreach (Vector3 point in AimPoints(go))
+                {
+                    if (targeted) break;
+                    string aimError = null;
+                    var aim = new Dictionary<string, object>();
+                    yield return AimAt(point, F(c, "tolerance", 1.2f), 2.5f, aim, e => aimError = e, () => IsTargeted(go));
+                    if (aimError != null && aimError.Contains("does not follow")) { fail("interact: " + aimError); yield break; }
+                    yield return null; // the interactor casts its ray in its own update
+                    targeted = IsTargeted(go);
+                }
             }
 
             r["targeted"] = targeted;
@@ -1174,6 +1185,32 @@ namespace Gigaduck.AgenticTools.AgentPlay
             }
 
             yield return go.transform.position;
+        }
+
+        /// <summary>
+        /// The nearest place round the object, as far from it as the player is now, with room to stand and nothing in front of
+        /// the object. False when nothing hides it from here (the trouble is another one) or there is no such place.
+        /// </summary>
+        private static bool PlainView(GameObject go, Camera cam, out Vector3 spot)
+        {
+            spot = default;
+            Transform player = PlayerTransform();
+            if (player == null) return false;
+            Vector3 focus = Focus(go), feet = player.position, away = Horizontal(feet - focus), eye = Vector3.up * (cam.transform.position.y - feet.y);
+            if (away.magnitude < 0.3f || !Hidden(feet + eye)) return false;
+            for (int step = 1; step <= 7; step++)
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    spot = new Vector3(focus.x, feet.y, focus.z) + Quaternion.Euler(0f, side * step * 20f, 0f) * away;
+                    if (!Hidden(spot + eye) && Physics.Raycast(spot + Vector3.up * 0.5f, Vector3.down, 1f, ~0, QueryTriggerInteraction.Ignore) &&
+                        Physics.OverlapCapsule(spot + Vector3.up * 0.45f, spot + Vector3.up * 1.5f, 0.28f, ~0, QueryTriggerInteraction.Ignore).All(k => k.transform.IsChildOf(player)))
+                        return true;
+                }
+
+            return false;
+
+            bool Hidden(Vector3 from) => Physics.RaycastAll(from, focus - from, Vector3.Distance(from, focus), ~0, QueryTriggerInteraction.Ignore)
+                .Any(h => !h.transform.IsChildOf(player) && !h.transform.IsChildOf(go.transform) && !go.transform.IsChildOf(h.transform));
         }
 
         /// <summary>A point <paramref name="dist"/> from the object on the player's side, at the player's height.</summary>
