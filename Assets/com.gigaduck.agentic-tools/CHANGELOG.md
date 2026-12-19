@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.2 - 2026-12-19
+
+- A new build no longer deletes an older one that a player still runs from. Windows kept only the files he had open, so the
+  scenes he loaded later came up empty: a level without a floor, false failures in long tests.
+
 ## 1.10.1 - 2026-12-18
 
 - Script-only patches work on Unity 6000.7 for real: 1.9.4 let DllCheck run on .NET 10 but still compiled it against .NET 8

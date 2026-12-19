@@ -384,6 +384,28 @@ class AgentPlayTests(unittest.TestCase):
                        "'https://example.invalid/x.git/': schannel: next InitializeSecurityContext failed\n")
         self.assertIn("could not be downloaded", self.ap.compile_errors(log)[0])
 
+    def test_06_prune_keeps_builds_in_use(self):
+        """A new build deletes old ones, but never the one a running player loads his next scenes from."""
+        ap = self.ap
+        names = ["20200101-00000%d-x" % i for i in range(5)]
+        for n in names:
+            (ap.HOME / n).mkdir(parents=True)
+        for player, build in (("prune-live", names[0]), ("prune-dead", names[1])):
+            (ap.RUNS / player).mkdir(parents=True)
+            (ap.RUNS / player / "build.txt").write_text(build)
+            (ap.RUNS / player / "pid.txt").write_text("7" if player == "prune-live" else "8")
+        alive, ap.pid_alive = ap.pid_alive, lambda pid, program=None: pid == 7
+        try:
+            ap.prune(keep=names[4])
+        finally:
+            ap.pid_alive = alive
+        left = [n for n in names if (ap.HOME / n).exists()]
+        for n in left:
+            shutil.rmtree(ap.HOME / n)
+        for player in ("prune-live", "prune-dead"):
+            shutil.rmtree(ap.RUNS / player)
+        self.assertEqual(left, [names[0], names[3], names[4]])
+
     # --------------------------------------------------------- with the fake player
     def test_10_explore_learns_and_avoids_the_trap(self):
         learn = self.ap.learn

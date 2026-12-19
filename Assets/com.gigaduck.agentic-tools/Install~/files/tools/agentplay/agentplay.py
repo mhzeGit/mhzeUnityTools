@@ -300,10 +300,17 @@ def promote(stamp, info, files):
 
 
 def prune(keep):
+    """Deletes old builds, never one a player still runs from: Windows keeps only the files he has open, and the scenes he
+    loads later would come up empty (he falls out of the world)."""
+    used = {keep}
+    for run in RUNS.glob("*/build.txt"):
+        pid = instance_pid(run.parent)
+        if pid and pid_alive(pid, EXE):
+            used.add(run.read_text().strip())
     builds = sorted(p for p in HOME.iterdir() if p.is_dir() and re.match(r"\d{8}-\d{6}-", p.name))
     for old in builds[:-KEEP_BUILDS]:
-        if old.name != keep:
-            shutil.rmtree(old, ignore_errors=True)  # a build a player still runs from stays locked and is kept
+        if old.name not in used:
+            shutil.rmtree(old, ignore_errors=True)
 
 
 def acquire_build_lock():
