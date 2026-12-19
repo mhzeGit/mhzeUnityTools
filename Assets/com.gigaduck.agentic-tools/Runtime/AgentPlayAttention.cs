@@ -67,6 +67,8 @@ namespace Gigaduck.AgenticTools.AgentPlay
             public static float BoredAfter = 4f, CriticalBoredAfter = 12f, BoredRecover = 12f;
             /// <summary>How much full boredom lowers a hotspot's score (0 none, 1 to zero).</summary>
             public static float BoredWeight = 0.75f;
+            /// <summary>What is left of a score behind a wall: too little to look, even at somebody who speaks (nobody follows a person through the ceiling).</summary>
+            public static float Hidden = 0.15f;
             /// <summary>Score of the way it walks while it walks.</summary>
             public static float WalkScore = 0.4f;
             /// <summary>Seconds the virtual head takes to ease onto a hotspot, onto the way; top turn speeds in degrees a second.</summary>
@@ -530,7 +532,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
                 Transform player = AgentPlayOps.PlayerTransform();
                 bool self = player != null && hit.transform.IsChildOf(player);
                 bool itself = h.Target != null && (hit.transform == h.Target || h.Target.IsChildOf(hit.transform) || hit.transform.IsChildOf(h.Target.root));
-                if (!self && !itself) s *= 0.45f; // behind a wall: a person would not look at it
+                if (!self && !itself) s *= Tuning.Hidden; // behind a wall: a person would not look at it
             }
 
             if (moving && h.Weight < 1f && Vector3.Angle(flat, new Vector3(to.x, 0f, to.z)) > 110f) s *= 0.3f; // behind the walk

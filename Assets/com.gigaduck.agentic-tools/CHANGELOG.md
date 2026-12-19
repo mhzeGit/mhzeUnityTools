@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.5 - 2026-12-19
+
+- Attention no longer looks at somebody behind a wall or on another floor, even while they speak. The player used to stare at
+  the ceiling for as long as the person walked about upstairs.
+- `interact {then, for}`: what the player looks at after the press, instead of staring at the spot it took something from.
+
 ## 1.10.4 - 2026-12-19
 
 - `interact`: when somebody stands in front of the object, the player steps round to the nearest place it is in plain view from

@@ -94,7 +94,7 @@ Every harness (the package's and a project's own) also answers these, from `Agen
 | --- | --- |
 | `observe {radius, max}` | What the player can see and use: status, view, the object under the crosshair, text on screen, objects near (with `usable`, `hold`, `prompt` from the project), and project parts such as `beats` (what the running story steps reference). `agentplay.py observe NAME` prints it with suggested actions. |
 | `aim {target \| point, tolerance}` | Turns the view onto an object with real mouse movement like a hand: the mouse is calibrated once per session (a small nudge per axis), then the view is steered a little every frame (at most 220 degrees a second, gentler after an overshoot); a scripted look by the game is waited out, never fought. |
-| `interact {target, key, hold, reach, approach}` | Walks close if needed, aims (stopping the moment the object is under the crosshair; the project's interactor decides), presses the interact key (held for the object's hold time). Fails with what is under the crosshair instead. A target can be a name or the end of a path (`Doors/Door01 (9) Hall1_Door01/Door`). |
+| `interact {target, key, hold, reach, approach, then, for}` | Walks close if needed, aims (stopping the moment the object is under the crosshair; the project's interactor decides), presses the interact key (held for the object's hold time). Fails with what is under the crosshair instead. `then` names what it looks at afterwards, `for` seconds (4): a person looks up from what they took. A target can be a name or the end of a path (`Doors/Door01 (9) Hall1_Door01/Door`). |
 | `approach {target \| pos, dist}` | Walks to a point near an object (the project's walker, e.g. NavMesh corners; default: a straight line), with the movement keys. |
 | `until {cond, timeout, soft}` | Waits for a condition: `{"field":"stage","gt":4}` (eq ne gt gte lt lte contains in changed exists), `near`, `exists`/`active`/`gone`, `crosshair`, `text`, `log`, `all`/`any`/`not`, plus project keys. `soft` answers `met:false` instead of failing. |
 | `record {action: start\|stop\|mark\|snap\|status}` | The recorder (below). |
@@ -105,8 +105,8 @@ Every harness (the package's and a project's own) also answers these, from `Agen
 
 **Where agents look.** Every agent player looks like a person plays (`AgentPlayAttention`, on by default): along the way it
 walks, and when something happens at the most important hotspot the project names (who speaks, a hazard that is live, what
-a story step that just began points at), then back at the way. It ignores what is behind a wall or behind the walk unless it is
-critical, and never fights the game: while the game drives the view (a scripted look, a look lock, look input off), while an
+a story step that just began points at), then back at the way. It ignores what is behind a wall, and what is behind the walk unless
+it is critical, and never fights the game: while the game drives the view (a scripted look, a look lock, look input off), while an
 op aims or takes a picture itself, or when the view stops answering, it waits. It is steady: it eases a virtual head toward
 the goal and sends only that movement as mouse input (the game's look smoothing and head bob are never fed back, so it cannot
 oscillate), ignores small sway of a moving target, and learns the game's mouse gain and pitch limits once the view has settled.

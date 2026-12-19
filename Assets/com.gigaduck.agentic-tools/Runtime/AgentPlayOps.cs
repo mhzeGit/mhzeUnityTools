@@ -849,6 +849,9 @@ namespace Gigaduck.AgenticTools.AgentPlay
             if (pressError != null) { fail(pressError); yield break; }
             r["pressed"] = key;
             r["held"] = Round(hold);
+            // What it took is gone: up from there, to what comes next.
+            string then = S(c, "then", "");
+            if (then != "" && AgentPlayAttention.Pin(then, F(c, "for", 4f)) is string lost) r["note"] = lost;
             yield return new WaitForSecondsRealtime(F(c, "settle", 0.35f));
         }
 
