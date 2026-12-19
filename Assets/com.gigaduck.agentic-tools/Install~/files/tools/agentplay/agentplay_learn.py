@@ -333,6 +333,8 @@ def add_route(rec, steps, origin, by, parent=None, why=None):
     sig = steps_signature(steps)
     for r in rec["routes"]:
         if steps_signature(r["steps"]) == sig:
+            if origin.startswith("agent"):  # an agent adds it again on purpose: a retired route gets another chance
+                r["retired"] = False
             return r["id"]
     rid = "r%d" % (1 + max([int(r["id"][1:]) for r in rec["routes"] if r["id"][1:].isdigit()] + [0]))
     rec["routes"].append({"id": rid, "parent": parent, "origin": origin, "createdBy": by, "createdAt": now_text(),
@@ -768,7 +770,9 @@ def run_episode(name, seg, steps, setup=True, noise=False, rng=None, record=Fals
         row = {"i": i, "op": cmd.get("op"), "cmd": cmd, "t": row_t, "ok": True, "kind": None}
         state_before = state_key(st)
         if kind is None:
-            a = send(name, cmd, op_timeout(cmd))
+            # The story can reach the segment's end while he waits for something: the wait is over then, not after its timeout.
+            over = cmd.get("op") == "until" and cmd.get("cond")
+            a = send(name, dict(cmd, cond={"any": [cmd["cond"], seg["goal"]]}) if over else cmd, op_timeout(cmd))
             kind, detail = classify(cmd, a)
             if kind is None and step.get("expect"):
                 e = send(name, {"op": "until", "cond": step["expect"], "timeout": float(step.get("expect_timeout", 4)), "soft": True}, 60)

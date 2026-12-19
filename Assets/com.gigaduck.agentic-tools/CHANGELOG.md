@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.3 - 2026-12-19
+
+- A route's `until` step also ends when the segment's goal is reached. It used to sit out its whole timeout after the story
+  had moved on: a minute of standing still in the middle of a recorded run.
+- `kb route` and a verified draft bring a retired route with the same steps back. They said "added", but it stayed retired.
+
 ## 1.10.2 - 2026-12-19
 
 - A new build no longer deletes an older one that a player still runs from. Windows kept only the files he had open, so the

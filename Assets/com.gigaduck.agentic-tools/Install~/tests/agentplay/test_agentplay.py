@@ -325,6 +325,11 @@ class AgentPlayTests(unittest.TestCase):
         for _ in range(4):
             learn.apply_episode(rec, b, fail)
         self.assertTrue(next(r for r in rec["routes"] if r["id"] == b)["retired"])
+        self.assertEqual(learn.add_route(rec, [{"op": "key", "key": "E"}], "repair:x", "me"), b)
+        self.assertTrue(next(r for r in rec["routes"] if r["id"] == b)["retired"], "the learner does not bring a loser back")
+        self.assertEqual(learn.add_route(rec, [{"op": "key", "key": "E"}], "agent", "me"), b)
+        self.assertFalse(next(r for r in rec["routes"] if r["id"] == b)["retired"], "an agent adding it again does")
+        next(r for r in rec["routes"] if r["id"] == b)["retired"] = True
         fast = learn.add_route(rec, [{"op": "key", "key": "F"}], "optimize:x", "me")
         for _ in range(3):
             learn.apply_episode(rec, fast, dict(win, time=2.0))
@@ -465,6 +470,27 @@ class AgentPlayTests(unittest.TestCase):
         learn.learn_from_draft("bot", seg, "test")
         rec = learn.KB.load(seg["id"])
         self.assertTrue(any(r["origin"] == "agent-draft" for r in rec["routes"]))
+
+    def test_12b_a_wait_ends_with_the_segment(self):
+        learn, send = self.ap.learn, self.ap.learn.send
+        send("bot", {"op": "stage", "n": 0}, 10)
+
+        def story_goes_on():
+            with self.game.lock:
+                self.game.advance()
+
+        def spy(name, cmd, timeout=60):
+            if cmd.get("op") == "until" and "never" in json.dumps(cmd):  # he waits for something that will not come
+                threading.Timer(0.3, story_goes_on).start()
+            return send(name, cmd, timeout)
+        learn.send = spy
+        try:
+            ep = learn.run_episode("bot", SEGMENTS[0], [{"op": "until", "cond": {"field": "held", "eq": "never"}, "timeout": 30}], setup=False)
+        finally:
+            learn.send = send
+        self.assertEqual(ep["outcome"], "win")
+        self.assertIsNone(ep["steps"][0]["kind"], "the wait did not time out")
+        self.assertEqual(ep["steps"][0]["cmd"]["cond"], {"field": "held", "eq": "never"}, "the record keeps the route's own step")
 
     def test_13_until_perfect(self):
         learn = self.ap.learn
