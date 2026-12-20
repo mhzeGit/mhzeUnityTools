@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10.6 - 2026-12-20
+
+- Attention: a route's `attention` step counts although the story has overtaken it, and every segment starts with `auto`. A
+  skipped "look about again" left the player staring straight ahead for the next ten minutes of a recorded run.
+- Recording: broken sound samples (NaN, from a faulty sound in the game) become silence. One of them used to cost the whole
+  sound track ("remux failed").
+
 ## 1.10.5 - 2026-12-19
 
 - Attention no longer looks at somebody behind a wall or on another floor, even while they speak. The player used to stare at

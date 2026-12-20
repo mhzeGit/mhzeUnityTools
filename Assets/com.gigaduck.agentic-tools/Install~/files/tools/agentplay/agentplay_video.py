@@ -228,7 +228,9 @@ def finalize(src, player="", extra=None, keep_frames=False):
         if ff:  # fast start (plays while loading); picture and sound only: the events are shown beside the video, never over it
             tmp = dst / "video.tmp.mp4"
             wav = dst / "audio.wav"
-            sound = ["-i", wav, "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k"] if wav.exists() else ["-map", "0:v"]
+            # One NaN sample (a faulty sound in the game) makes the encoder drop the whole sound track: such samples become silence.
+            sound = ["-i", wav, "-map", "0:v", "-map", "1:a", "-af", "aeval=if(isnan(val(ch))\\,0\\,val(ch)):c=same",
+                     "-c:a", "aac", "-b:a", "192k"] if wav.exists() else ["-map", "0:v"]
             proc = run([ff, "-hide_banner", "-loglevel", "error", "-y", "-i", raw, *sound, "-c:v", "copy",
                         "-movflags", "+faststart", tmp], 900)
             if proc.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:

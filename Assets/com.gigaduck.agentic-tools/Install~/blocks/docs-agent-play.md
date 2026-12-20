@@ -116,7 +116,7 @@ smoothed scores, a focus is held at least 1.6 s and given up only for a clearly 
 became fresh (a new line, a live hazard), and something that becomes clearly more important again is fresh at once. `status` has `looking`; `observe` and `attention` have the focus, `held` seconds, the ranked `hotspots`, `switches`
 (last 30 s) and `jitter` (reversals of the view's turn in the last 10 s; more than a few means it shakes: report it).
 Recordings caption each change ("looks at ..."). Its numbers are in `AgentPlayAttention.Tuning`. Keep it on when you test; point it with
-`attention {focus: "Kettle", for: 5}` at what your check is about; `off` only for fixed-camera pictures. A project gives the
+`attention {focus: "Kettle", for: 5}` at what your check is about; `off` only for fixed-camera pictures; every segment of a run starts with `auto` again. A project gives the
 hotspots with `AgentPlayAttention.Hotspots` and says when the game has the view with `AgentPlayAttention.GameHasView`.
 
 ## Record video

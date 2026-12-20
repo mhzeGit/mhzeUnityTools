@@ -724,6 +724,7 @@ def run_episode(name, seg, steps, setup=True, noise=False, rng=None, record=Fals
             return save_episode(ep)
     before = issue_counts(name)
     send(name, {"op": "perf", "reset": True}, 30)
+    send(name, {"op": "attention", "mode": "auto"}, 20)  # an earlier segment may have ended with the eyes held still
     st0 = status(name)
     deaths0 = st0.get("deaths", 0) or 0
     ep["setup"] = bool(setup and seg.get("setup"))
@@ -765,6 +766,9 @@ def run_episode(name, seg, steps, setup=True, noise=False, rng=None, record=Fals
                 for j in range(i, hit):
                     ep["steps"].append({"i": j, "op": steps[j].get("op"), "cmd": steps[j], "t": row_t, "ok": True,
                                         "kind": "skipped", "detail": "the story was already past this step's state"})
+                    # How he looks about is a setting, not a deed: it counts although the story has overtaken the step.
+                    if steps[j].get("op") == "attention" and steps[j].get("mode"):
+                        send(name, {"op": "attention", "mode": steps[j]["mode"]}, 20)
                 i, step = hit, steps[hit]
         cmd = {k: v for k, v in step.items() if k not in META_KEYS}
         row = {"i": i, "op": cmd.get("op"), "cmd": cmd, "t": row_t, "ok": True, "kind": None}
