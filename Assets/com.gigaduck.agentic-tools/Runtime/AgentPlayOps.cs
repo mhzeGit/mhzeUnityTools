@@ -468,7 +468,9 @@ namespace Gigaduck.AgenticTools.AgentPlay
         public static List<object> ScreenTexts(int max)
         {
             FindTextTypes();
+            // The screen's own texts (subtitles, prompts) before the signs standing about in the world, so a limit never hides them.
             var found = new List<object>();
+            var signs = new List<object>();
             var seen = new HashSet<string>();
             foreach (var (type, prop) in TextTypes)
             {
@@ -483,12 +485,12 @@ namespace Gigaduck.AgenticTools.AgentPlay
                     if (text.Length == 0) continue;
                     text = Regex.Replace(text, @"\s+", " ");
                     if (text.Length > 160) text = text.Substring(0, 160) + "...";
-                    if (seen.Add(text)) found.Add(text);
-                    if (found.Count >= max) return found;
+                    if (seen.Add(text)) (cr != null ? found : signs).Add(text);
                 }
             }
 
-            return found;
+            found.AddRange(signs);
+            return found.Count > max ? found.GetRange(0, max) : found;
         }
 
         public static string ScreenTextLine()

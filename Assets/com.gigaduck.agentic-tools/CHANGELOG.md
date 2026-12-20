@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.7 - 2026-12-20
+
+- `{"text": ...}`: a wait for a text looks at every text in view. It read the first eight, and the signs standing about in the
+  world could take all eight places: a run failed with the awaited subtitle on screen. Screen texts now come before world texts
+  in `observe`, `screen` and the recording's captions too.
+
 ## 1.10.6 - 2026-12-20
 
 - Attention: a route's `attention` step counts although the story has overtaken it, and every segment starts with `auto`. A

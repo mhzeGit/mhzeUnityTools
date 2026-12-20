@@ -92,7 +92,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
                 case "crosshair":
                     GameObject under = AgentPlayOps.UnderCrosshair();
                     return under != null && under.name.IndexOf(Str(arg), StringComparison.OrdinalIgnoreCase) >= 0;
-                case "text": return AgentPlayOps.ScreenTextLine().IndexOf(Str(arg), StringComparison.OrdinalIgnoreCase) >= 0;
+                case "text": return AgentPlayOps.ScreenTexts(int.MaxValue).Exists(t => ((string)t).IndexOf(Str(arg), StringComparison.OrdinalIgnoreCase) >= 0);
                 case "log": return AgentPlayOps.LogSince(ctx.LogFrom, Str(arg));
             }
 
