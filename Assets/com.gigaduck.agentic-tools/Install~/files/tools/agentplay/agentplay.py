@@ -961,6 +961,54 @@ def require_running(name):
 BEFORE_CLEAN = []  # functions(folder) run before a run folder is wiped (agentplay_video keeps unfinished recordings)
 
 
+# Mutes one process's sound sessions in the Windows volume mixer, on every active output device (Core Audio through PowerShell).
+_MUTE_PS = r"""
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class AgentMute {
+  [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class Enumerator {}
+  [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IEnum { [PreserveSig] int EnumAudioEndpoints(int flow, int state, out IDevices d); }
+  [Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IDevices { [PreserveSig] int GetCount(out int n); [PreserveSig] int Item(int i, out IDevice d); }
+  [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IDevice { [PreserveSig] int Activate(ref Guid iid, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+  [Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IManager { int A(); int B(); [PreserveSig] int GetSessionEnumerator(out ISessions e); }
+  [Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface ISessions { [PreserveSig] int GetCount(out int n); [PreserveSig] int GetSession(int i, out ISession s); }
+  [Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface ISession { int A(); int B(); int C(); int D(); int E(); int F(); int G(); int H(); int I(); int J(); int K(); [PreserveSig] int GetProcessId(out uint pid); }
+  [Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IVolume { int A(); int B(); int SetMute(bool m, ref Guid c); }
+  public static int Mute(uint pid) {
+    int muted = 0; Guid ctx = Guid.Empty, iid = typeof(IManager).GUID; IDevices all; ((IEnum)new Enumerator()).EnumAudioEndpoints(0, 1, out all); int n; all.GetCount(out n);
+    for (int d = 0; d < n; d++) {
+      IDevice dev; all.Item(d, out dev); object o; if (dev.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) continue;
+      ISessions list; ((IManager)o).GetSessionEnumerator(out list); int k; list.GetCount(out k);
+      for (int i = 0; i < k; i++) { ISession s; list.GetSession(i, out s); uint p; s.GetProcessId(out p); if (p == pid) { ((IVolume)s).SetMute(true, ref ctx); muted++; } }
+    }
+    return muted;
+  }
+}
+'@
+[AgentMute]::Mute(PID)
+"""
+
+
+def mute_in_windows(pid):
+    """A second lock on a silent player: mutes its sound in the Windows volume mixer. The player's recording hears the game inside
+    the game, before this, so a take keeps its sound. The number of sessions muted; 0 when there is none or it cannot."""
+    if os.name != "nt":
+        return 0
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _MUTE_PS.replace("PID", str(int(pid)))],
+                             capture_output=True, text=True, timeout=30).stdout.strip()
+        return int(out.splitlines()[-1]) if out else 0
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return 0
+
+
 def start_player(name, scene="", headless=False, window=True, res="640x360", fps=0, scale=1.0, script=None,
                  timeout=180, require_current=False, audio=False):
     """Starts player NAME from the newest build and waits for its boot answer. Returns the start record (dict)."""
@@ -1007,8 +1055,10 @@ def start_player(name, scene="", headless=False, window=True, res="640x360", fps
     (folder / "build.txt").write_text(build.name)
     # The boot command loads the scene; wait for its answer so the first real command finds a ready game.
     answer = wait_answer(folder, proc.pid, "boot", timeout)
-    return {"started": name, "pid": proc.pid, "build": build.name, "sourceMatches": current,
-            "folder": str(folder), "boot": answer}
+    record = {"started": name, "pid": proc.pid, "build": build.name, "sourceMatches": current, "folder": str(folder), "boot": answer}
+    if not audio:  # silent inside the game already; also in Windows, so nothing reaches the speakers whatever the game does
+        record["mutedInWindows"] = mute_in_windows(proc.pid)
+    return record
 
 
 def cmd_start(args):

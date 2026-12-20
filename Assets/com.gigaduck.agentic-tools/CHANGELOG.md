@@ -2,6 +2,9 @@
 
 ## 1.10.7 - 2026-12-20
 
+- A player started without `--audio` is also muted in the Windows volume mixer, on every output device (`mutedInWindows` in the
+  start record). The game's mix was already emptied inside the player; this second lock keeps the speakers quiet whatever the game
+  does (a second listener, a scene load). Recordings with sound are unaffected: they hear the game inside the player.
 - `{"text": ...}`: a wait for a text looks at every text in view. It read the first eight, and the signs standing about in the
   world could take all eight places: a run failed with the awaited subtitle on screen. Screen texts now come before world texts
   in `observe`, `screen` and the recording's captions too.
