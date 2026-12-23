@@ -1097,7 +1097,7 @@ def check_silent(proc):
 
 
 def start_player(name, scene="", headless=False, window=True, res="640x360", fps=0, scale=1.0, script=None,
-                 timeout=180, require_current=False, audio=False, mine=None):
+                 timeout=180, require_current=False, audio=False, mine=None, user_input=False):
     """Starts player NAME from the newest build and waits for its boot answer. Returns the start record (dict)."""
     build = latest_build()
     if build is None:
@@ -1132,6 +1132,8 @@ def start_player(name, scene="", headless=False, window=True, res="640x360", fps
         cmd.append("-nographics")
     if audio:
         cmd.append("-agent-audio")  # agent players are silent without it (AgentPlayOps, Silencer)
+    if user_input:
+        cmd.append("-agent-user-input")  # without it a player ignores the real mouse, keyboard and gamepads (AgentPlayHandsOff)
     startupinfo = None
     if os.name == "nt" and window and not headless:
         startupinfo = subprocess.STARTUPINFO()
@@ -1182,7 +1184,7 @@ def cmd_sound(args):
 
 def cmd_start(args):
     record = start_player(args.name, args.scene, args.headless, not args.batchmode, args.res, args.fps, args.scale,
-                          args.script, args.timeout, args.require_current, args.audio, args.mine)
+                          args.script, args.timeout, args.require_current, args.audio, args.mine, args.user_input)
     print(json.dumps(record, indent=1))
     if not record["boot"].get("ok"):
         sys.exit(1)
@@ -1421,6 +1423,8 @@ def main():
     p.add_argument("--res", default="640x360")
     p.add_argument("--fps", type=int, default=0, help="cap the frame rate; 0 (default): the game's own pacing, as a player runs it")
     p.add_argument("--scale", type=float, default=1.0, help="Time.timeScale")
+    p.add_argument("--user-input", action="store_true", help="let the person at this PC play it: real mouse, keyboard and "
+                   "gamepad work (default: ignored, and a click never gives it the mouse or the focus)")
     p.add_argument("--audio", action="store_true", help="play the game's sound (default: muted), only for a test of the sound itself")
     p.add_argument("--script", help="JSON file with a list of commands to run after boot")
     p.add_argument("--timeout", type=int, default=180)

@@ -77,7 +77,10 @@ folder for a game that supports a save override).
 Players run in a real window (it does not take the keyboard focus), so the game draws and presents its frames exactly as
 for a player: overlay UI, zooms, effects, frame pacing. `--batchmode` runs without a window (overlay UI is never drawn, so
 pictures and videos miss it; only for quick logic checks); `--headless` has no GPU: lightest, for logic only; it cannot take
-pictures. Players are muted in the Windows volume mixer: the player mutes itself before its first scene, and `start` proves
+pictures. A player ignores the person at the PC: real mouse, keyboard and gamepads do nothing in it, a click never gives it
+the focus or the mouse pointer, and its window cannot be dragged (`realInput` in `status`; `AgentPlayHandsOff`). Only the
+agent's virtual keyboard and mouse reach the game. `start --user-input` lets a person play it, only when the user asks for
+that. Players are muted in the Windows volume mixer: the player mutes itself before its first scene, and `start` proves
 it from Windows' own state (`windowsSound` in the start record; a player that cannot be muted is ended). The game and
 recordings are not touched: they take the sound inside the game, before that mute. `start --audio` plays the sound, only
 for a check of the sound itself. `agentplay.py sound` lists what Windows says about every running player (muted, and the

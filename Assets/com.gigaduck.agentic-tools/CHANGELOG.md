@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.13.0 - 2026-12-23
+
+- Agent players ignore the person at the PC (`AgentPlayHandsOff`). Clicking one gave it the focus, the game locked the mouse
+  pointer to it, and real mouse and keys moved the agent's player. Now its window takes no click or key from Windows, gives
+  the focus and the pointer back when it is brought to the front, and the real devices (gamepads too, which work without
+  focus) are switched off inside it. The agents' virtual keyboard and mouse work as before; the editor is not touched.
+- `status` has `realInput`. `start --user-input` lets a person play an agent's build.
+
 ## 1.12.0 - 2026-12-23
 
 - Agents share one build. `agentplay.py build --mine PATH...` (the files or folders you changed) answers `SHARED` when the

@@ -70,7 +70,7 @@ The installed copies are never edited in a project. To add or change an agentic 
 | `Editor/Installer/` | The installer (no Unity dependency) and its JSON reader/writer. |
 | `Editor/AgentPlay/` | `AgentPlayBuild` (batch build of the agent player with `AGENT_PLAY`), `AgentPlayShaders` (dry-run shader variant report). |
 | `Editor/Mcp/` | `fast_play` MCP tool and MCP auto-start; compiled only with MCP for Unity installed. |
-| `Runtime/` | `AgentPlayHarness`, the command server in agent players (ops, status extras, save folder hook), `CustomAgentPlayHarness` attribute; `AgentPlayOps` (observe, aim, interact, approach, until, record, screen, perf, shared by every harness), `AgentPlayConditions`, `AgentPlayRecorder` (GPU readback to ffmpeg), `AgentPlayInput` (the virtual keyboard and mouse). |
+| `Runtime/` | `AgentPlayHarness`, the command server in agent players (ops, status extras, save folder hook), `CustomAgentPlayHarness` attribute; `AgentPlayOps` (observe, aim, interact, approach, until, record, screen, perf, shared by every harness), `AgentPlayConditions`, `AgentPlayRecorder` (GPU readback to ffmpeg), `AgentPlayInput` (the virtual keyboard and mouse), `AgentPlayHandsOff` (keeps the real mouse, keyboard and gamepads out). |
 | `Install~/manifest.json` | Modules and their items (copy, block, json-merge). |
 | `Install~/blocks/`, `Install~/headers/` | Rule blocks and the headings of files the installer creates. |
 | `Install~/files/` | Tools copied into projects. |

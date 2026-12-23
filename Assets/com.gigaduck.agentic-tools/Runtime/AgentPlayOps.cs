@@ -229,6 +229,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
             AgentPlayRecorder rec = AgentPlayRecorder.Active;
             r["recording"] = rec != null && !rec.Stopped ? rec.Id : (object)false;
             r["looking"] = AgentPlayAttention.Focus;
+            if (AgentPlayHandsOff.Active) r["realInput"] = AgentPlayHandsOff.WindowState + ", " + AgentPlayHandsOff.SwitchedOff + " device(s) switched off";
         }
 
         /// <summary>attention {mode: auto|movement|off} | {focus: name, for: seconds} | {clear: true}; answers mode, focus, hotspots.</summary>
