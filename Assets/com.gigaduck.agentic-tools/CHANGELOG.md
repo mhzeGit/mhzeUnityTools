@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.11.0 - 2026-12-23
+
+- Agent test runs are silent whatever the game does with its sound. The listener-filter silencer let through a source with
+  `bypassListenerEffects`, and the whole mix when a source sat on the listener's object (the filter attached to it). Now the
+  player mutes its own sound sessions in the Windows volume mixer, on every output device, before its first scene
+  (`AgentPlaySilence`); `--audio` unmutes. Recordings still get their sound inside the game.
+- `start` proves it from Windows' own state (`windowsSound` replaces `mutedInWindows`); a player that cannot be muted is
+  ended. New: `agentplay.py sound`, the mute and peak of every running player, exit 1 when one can be heard.
+- Editor Play Mode is muted while the editor claim is held, in batch-mode editors and through `fast_play`
+  (`AgentEditorSilence`), and put back afterwards.
+
 ## 1.10.7 - 2026-12-20
 
 - A player started without `--audio` is also muted in the Windows volume mixer, on every output device (`mutedInWindows` in the

@@ -6,6 +6,13 @@ Read before you test, play, build or move the player. Entry point: [AGENTS.md]({
 This policy overrides any older line in a module doc, skill or package doc that tells an agent to "Fast Play" or to use an
 editor-only test tool: an agent may do that only under rule 1 below, otherwise it uses the standalone-player route.
 
+## Tests are silent
+
+The person hears every test on their own speakers. No agent test makes a sound: never `start --audio` / `-agent-audio` unless
+the check is of the sound itself and the person agreed; start players only with `agentplay.py` (never `AgentPlay.exe` by hand);
+use editor Play Mode only under the claim, which mutes it. In doubt, ask Windows: `agentplay.py sound` must list every player
+as muted. A check of the sound records it (`record --sound`, a Content Studio take, `AudioRenderer`), it never plays it.
+
 ## Policy: four rules
 
 ### 1. Editor Play Mode when Unity is free; otherwise the standalone player

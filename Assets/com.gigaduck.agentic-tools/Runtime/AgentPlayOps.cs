@@ -127,6 +127,8 @@ namespace Gigaduck.AgenticTools.AgentPlay
         /// <summary>
         /// Empties the finished mix on the listener. The game's own volume, pause and playback state stay untouched
         /// (AudioListener.volume would be overwritten by the game's settings and fades), so it behaves exactly as with sound.
+        /// Not enough on its own: a source with bypassListenerEffects passes it, and so does everything when a source sits on
+        /// the listener's object (the filter attaches to that source). <see cref="AgentPlaySilence"/> is the lock that holds.
         /// </summary>
         private sealed class Silencer : MonoBehaviour
         {

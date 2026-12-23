@@ -27,6 +27,7 @@ Project settings: tools/agentplay/agentplay.json; project commands: tools/agentp
   agentplay.py serve [--port 8765]                       dashboard and HTTP API: players, videos, playtests, knowledge
 """
 import argparse
+import contextlib
 import ctypes
 import gzip
 import hashlib
@@ -36,10 +37,15 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import uuid
 from pathlib import Path
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agentplay_sound  # beside this file
 
 def find_root():
     """The Unity project this tool belongs to: the nearest folder above it with ProjectSettings/ProjectVersion.txt."""
@@ -961,52 +967,46 @@ def require_running(name):
 BEFORE_CLEAN = []  # functions(folder) run before a run folder is wiped (agentplay_video keeps unfinished recordings)
 
 
-# Mutes one process's sound sessions in the Windows volume mixer, on every active output device (Core Audio through PowerShell).
-_MUTE_PS = r"""
-Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices;
-public static class AgentMute {
-  [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class Enumerator {}
-  [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IEnum { [PreserveSig] int EnumAudioEndpoints(int flow, int state, out IDevices d); }
-  [Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IDevices { [PreserveSig] int GetCount(out int n); [PreserveSig] int Item(int i, out IDevice d); }
-  [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IDevice { [PreserveSig] int Activate(ref Guid iid, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
-  [Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IManager { int A(); int B(); [PreserveSig] int GetSessionEnumerator(out ISessions e); }
-  [Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface ISessions { [PreserveSig] int GetCount(out int n); [PreserveSig] int GetSession(int i, out ISession s); }
-  [Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface ISession { int A(); int B(); int C(); int D(); int E(); int F(); int G(); int H(); int I(); int J(); int K(); [PreserveSig] int GetProcessId(out uint pid); }
-  [Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface IVolume { int A(); int B(); int SetMute(bool m, ref Guid c); }
-  public static int Mute(uint pid) {
-    int muted = 0; Guid ctx = Guid.Empty, iid = typeof(IManager).GUID; IDevices all; ((IEnum)new Enumerator()).EnumAudioEndpoints(0, 1, out all); int n; all.GetCount(out n);
-    for (int d = 0; d < n; d++) {
-      IDevice dev; all.Item(d, out dev); object o; if (dev.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) continue;
-      ISessions list; ((IManager)o).GetSessionEnumerator(out list); int k; list.GetCount(out k);
-      for (int i = 0; i < k; i++) { ISession s; list.GetSession(i, out s); uint p; s.GetProcessId(out p); if (p == pid) { ((IVolume)s).SetMute(true, ref ctx); muted++; } }
-    }
-    return muted;
-  }
-}
-'@
-[AgentMute]::Mute(PID)
-"""
+class MuteWhileStarting:
+    """Mutes the new player's sound in the Windows volume mixer from the moment a sound session exists, until it has booted.
+    The player mutes itself (AgentPlaySilence); this covers a build made before it did."""
+
+    def __init__(self, pid):
+        self.stop, self.pid = threading.Event(), pid
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    def run(self):
+        while not self.stop.is_set():
+            try:
+                agentplay_sound.of_process(self.pid, mute=True)
+            except OSError:
+                pass  # said by check_silent after the boot
+            self.stop.wait(0.1)
+
+    def __enter__(self):
+        self.thread.start()
+
+    def __exit__(self, *_):
+        self.stop.set()
+        self.thread.join(5)
 
 
-def mute_in_windows(pid):
-    """A second lock on a silent player: mutes its sound in the Windows volume mixer. The player's recording hears the game inside
-    the game, before this, so a take keeps its sound. The number of sessions muted; 0 when there is none or it cannot."""
+def check_silent(proc):
+    """The proof that a player is silent: what Windows says about its sound sessions. {"muted": bool or None when Windows
+    could not be asked, "sessions": n}. A session left unmuted is muted; a player that cannot be muted is ended."""
     if os.name != "nt":
-        return 0
+        return {"muted": None, "sessions": 0}
     try:
-        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _MUTE_PS.replace("PID", str(int(pid)))],
-                             capture_output=True, text=True, timeout=30).stdout.strip()
-        return int(out.splitlines()[-1]) if out else 0
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return 0
+        found = agentplay_sound.of_process(proc.pid)
+        if not all(s["muted"] for s in found):
+            found = agentplay_sound.of_process(proc.pid, mute=True)
+    except OSError as error:
+        print("warning: could not ask Windows whether the player is muted: %s" % error, file=sys.stderr)
+        return {"muted": None, "sessions": 0}
+    if not all(s["muted"] for s in found):
+        proc.kill()
+        fail("the player could not be muted in Windows, so it was ended: tests must be silent")
+    return {"muted": True, "sessions": len(found)}
 
 
 def start_player(name, scene="", headless=False, window=True, res="640x360", fps=0, scale=1.0, script=None,
@@ -1053,12 +1053,39 @@ def start_player(name, scene="", headless=False, window=True, res="640x360", fps
                             creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
     (folder / "pid.txt").write_text(str(proc.pid))
     (folder / "build.txt").write_text(build.name)
+    if audio:
+        (folder / "audio.txt").write_text("sound asked for with --audio")  # `sound` does not report this one
     # The boot command loads the scene; wait for its answer so the first real command finds a ready game.
-    answer = wait_answer(folder, proc.pid, "boot", timeout)
+    with MuteWhileStarting(proc.pid) if not audio else contextlib.nullcontext():
+        answer = wait_answer(folder, proc.pid, "boot", timeout)
     record = {"started": name, "pid": proc.pid, "build": build.name, "sourceMatches": current, "folder": str(folder), "boot": answer}
-    if not audio:  # silent inside the game already; also in Windows, so nothing reaches the speakers whatever the game does
-        record["mutedInWindows"] = mute_in_windows(proc.pid)
+    if not audio:
+        record["windowsSound"] = check_silent(proc)
     return record
+
+
+def cmd_sound(args):
+    """What Windows says about every running agent player's sound: muted or not, and the loudest peak of N seconds (the peak
+    is read before the mute, so a muted player that plays still shows one). Exit 1 when one that should be silent is not."""
+    asked = {instance_pid(folder) for folder in RUNS.glob("*") if (folder / "audio.txt").exists()} if RUNS.exists() else set()
+    seen, until = {}, time.time() + args.seconds
+    while True:
+        for s in agentplay_sound.of_program(EXE):
+            row = seen.setdefault((s["pid"], s["path"]), {"muted": True, "peak": 0.0})
+            row["muted"] &= s["muted"]
+            row["peak"] = max(row["peak"], s["peak"])
+        if time.time() >= until:
+            break
+        time.sleep(0.1)
+    audible = 0
+    for (pid, path), row in seen.items():
+        state = "muted" if row["muted"] else "sound asked for" if pid in asked else "AUDIBLE"
+        audible += state == "AUDIBLE"
+        print("%-16s pid %-7d peak %.4f  %s" % (state, pid, row["peak"], path))
+    if not seen:
+        print("no agent player has a sound session")
+    if audible:
+        fail("%d agent player(s) can be heard" % audible)
 
 
 def cmd_start(args):
@@ -1238,7 +1265,8 @@ def cmd_editor(args):
                  % (claim["by"], time.strftime("%H:%M:%S", time.localtime(claim["until"]))), 4)
         until = time.time() + args.minutes * 60
         write_text_atomic(EDITOR_CLAIM, json.dumps({"by": args.by, "why": args.why or "", "since": int(time.time()), "until": int(until)}))
-        print("CLAIMED editor Play Mode for %s until %s; renew with the same command, release when done"
+        print("CLAIMED editor Play Mode for %s until %s (Play Mode is muted meanwhile); renew with the same command, "
+              "release when done"
               % (args.by, time.strftime("%H:%M:%S", time.localtime(until))))
     else:
         if claim is not None and claim["by"] != args.by:
@@ -1299,6 +1327,10 @@ def main():
     p.add_argument("--script", help="JSON file with a list of commands to run after boot")
     p.add_argument("--timeout", type=int, default=180)
     p.set_defaults(func=cmd_start)
+
+    p = sub.add_parser("sound", help="what Windows says about every agent player's sound; exit 1 when one can be heard")
+    p.add_argument("--seconds", type=float, default=3)
+    p.set_defaults(func=cmd_sound)
 
     p = sub.add_parser("send")
     p.add_argument("name")

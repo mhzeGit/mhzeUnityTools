@@ -74,6 +74,7 @@ namespace Gigaduck.AgenticTools.Mcp
             }
 
             SaveOriginalSettings();
+            SessionState.SetBool("AgentPlay.NextPlayIsAgents", true); // this tool is the agents': silent (AgentEditorSilence)
 
             EditorSettings.enterPlayModeOptionsEnabled = true;
             EditorSettings.enterPlayModeOptions =

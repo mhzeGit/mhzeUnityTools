@@ -55,6 +55,17 @@ These traps matter for the user's editor runs and for an agent holding the edito
 - `GameObject.Find` skips inactive objects: walk `Transform.Find` paths.
 - Sample what the renderer sees with `Application.onBeforeRender`, not `EditorApplication.update`.
 
+## Silence: never rely on a listener filter
+
+- An `OnAudioFilterRead` on the `AudioListener` that clears the mix does **not** silence a game: a source with
+  `bypassListenerEffects` skips it, and when an `AudioSource` sits on the listener's object the filter attaches to that source
+  and the whole mix passes. (An `AudioMixer` route does not bypass it.) What holds: muting the process's sound sessions in
+  the Windows volume mixer (the agent player does), and `EditorUtility.audioMasterMute` in the editor.
+- Windows remembers the mute of a program by its exe path: never mute `Unity.exe`'s session, the person's editor would
+  start muted.
+- Prove silence with Windows' state (`agentplay.py sound`): a session's peak meter reads before its mute, so muted is what
+  counts, not peak 0.
+
 ## Captures
 
 - `manage_camera screenshot` writes into `Assets/Screenshots` (inside the project, picked up by Git tooling). Capture with
