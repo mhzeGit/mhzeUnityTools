@@ -1424,7 +1424,7 @@ def main():
     p.add_argument("--fps", type=int, default=0, help="cap the frame rate; 0 (default): the game's own pacing, as a player runs it")
     p.add_argument("--scale", type=float, default=1.0, help="Time.timeScale")
     p.add_argument("--user-input", action="store_true", help="let the person at this PC play it: real mouse, keyboard and "
-                   "gamepad work (default: ignored, and a click never gives it the mouse or the focus)")
+                   "gamepad work (default: ignored, and its window never holds the mouse pointer)")
     p.add_argument("--audio", action="store_true", help="play the game's sound (default: muted), only for a test of the sound itself")
     p.add_argument("--script", help="JSON file with a list of commands to run after boot")
     p.add_argument("--timeout", type=int, default=180)

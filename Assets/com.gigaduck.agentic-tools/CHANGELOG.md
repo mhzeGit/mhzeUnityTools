@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.14.0 - 2026-12-23
+
+- An agent player's window is an ordinary one again: a click brings it to the front, its title bar moves it, the X ends the
+  player. The game inside still gets no real click, key or gamepad, is never told that it has the focus, and so never locks or
+  hides the pointer (`AgentPlayHandsOff` stands between Windows and Unity's window code; until now the window was disabled).
+- Minimizing puts it behind the other windows, because a minimized game draws no picture; it cannot be resized. Moving it does not
+  stop the game. A player that comes to the front by itself as it starts still gives the focus back.
+
 ## 1.13.0 - 2026-12-23
 
 - Agent players ignore the person at the PC (`AgentPlayHandsOff`). Clicking one gave it the focus, the game locked the mouse

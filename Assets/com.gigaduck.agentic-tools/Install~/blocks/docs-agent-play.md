@@ -77,8 +77,9 @@ folder for a game that supports a save override).
 Players run in a real window (it does not take the keyboard focus), so the game draws and presents its frames exactly as
 for a player: overlay UI, zooms, effects, frame pacing. `--batchmode` runs without a window (overlay UI is never drawn, so
 pictures and videos miss it; only for quick logic checks); `--headless` has no GPU: lightest, for logic only; it cannot take
-pictures. A player ignores the person at the PC: real mouse, keyboard and gamepads do nothing in it, a click never gives it
-the focus or the mouse pointer, and its window cannot be dragged (`realInput` in `status`; `AgentPlayHandsOff`). Only the
+pictures. A player ignores the person at the PC: real mouse, keyboard and gamepads do nothing in it, and it never holds the
+mouse pointer (`realInput` in `status`; `AgentPlayHandsOff`). Its window is an ordinary one: a click brings it to the front, its
+title bar moves it, the X ends the player; minimizing puts it behind the others, because a minimized game draws nothing. Only the
 agent's virtual keyboard and mouse reach the game. `start --user-input` lets a person play it, only when the user asks for
 that. Players are muted in the Windows volume mixer: the player mutes itself before its first scene, and `start` proves
 it from Windows' own state (`windowsSound` in the start record; a player that cannot be muted is ended). The game and
