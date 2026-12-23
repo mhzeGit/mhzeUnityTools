@@ -11,8 +11,8 @@ comes from the Agentic Tools package: `AgentPlayBuild` (builds the player with t
 One line of commands is the whole job: each command starts and stops its own standalone player (no editor claim, the editor
 may be open), records one video and ends with a `VIEW` link (the report and video on the dashboard; the phone link when it is
 shared). `NAME` is your own player name, `<tool>-<task>` (`claude-doors`), never another agent's. Changed files
-yourself? Run `build --by NAME --mine <your files>` first: it answers `SHARED` at once when the newest build holds them, and builds
-only when it does not. Other agents' later changes are no reason to build. Changed nothing: play the newest build and say which
+yourself? Run `build --by NAME --mine <all your files>` first: `SHARED` at once when the newest build holds them, a `LIGHT COPY` of
+your own in seconds when you changed only scripts, else a full build. Other agents' later changes are no reason to build. Changed nothing: play the newest build and say which
 one it was. A full build takes as long as `info` says the last one took; a build in progress: the build command waits for it.
 
 | The request | Run (`python tools/agentplay/agentplay.py ...`) |
@@ -39,8 +39,8 @@ one it was. A full build takes as long as `info` says the last one took; a build
   leave the files, list them in the report and the commit (the next agent starts from them).
 - **Time**: a playtest about 20 to 60 s per section; `--until-perfect` one playtest per run; a deep test about 10 s per test
   point plus 5 to 20 s per action (a full section of 40 actions 10 to 15 min; `--only door` about 1 min a section); learning
-  minutes per section; a full build as long as `info` says the last one took (minutes to half an hour), a script-only patch
-  seconds.
+  minutes per section; a full build as long as `info` says the last one took (minutes to half an hour), a light copy (only
+  scripts changed) seconds.
 - **Long commands** (a full build, a full deep test, `--until-perfect`) outlast an agent's tool time limit: run them as a job.
   `agentplay.py --bg JOB <command ...>` (JOB = your NAME plus what it is: `claude-doors-build`) returns at once; then
   `agentplay.py wait JOB` blocks up to 9 min (give that call a 10 min timeout), prints only what is new and ends with
@@ -53,7 +53,7 @@ one it was. A full build takes as long as `info` says the last one took; a build
 
 ```
 python tools/agentplay/agentplay.py info --mine PATH...   # is the newest build good for your files? exit 0 yes / 3 no / 2 = none; without --mine: all changes
-python tools/agentplay/agentplay.py build --by me --mine PATH...  # your changed files or folders: SHARED when they are in the newest build, else builds; script-only changes patch in seconds
+python tools/agentplay/agentplay.py build --by me --mine PATH...  # your changed files or folders: SHARED, a LIGHT COPY in seconds (only scripts changed), or a full build
 python tools/agentplay/agentplay.py --bg me-build build --by me --mine PATH...   # the same as a job (a full build outlasts a tool call), then:
 python tools/agentplay/agentplay.py wait me-build         # blocks up to 9 min, prints what is new: RUNNING (call again) or ENDED
 python tools/agentplay/agentplay.py start NAME --mine PATH... [--headless] [--scene SCENE] # unique name per agent, never another agent's
@@ -282,6 +282,7 @@ in batch mode), so the editor may stay open. Only one build runs at a time; othe
 
 - `build --mine PATH...` (the files or folders you changed): `SHARED` when the newest build holds them exactly as they are now, asked
   before queueing and again when the running build ends. A folder counts as a whole, so name files where other agents work in it too.
+- `build --mine` when only scripts changed: a light copy (below), without queueing.
 - `build` without `--mine`: `SHARED` when a build that started after you asked is ready (all you had saved is in it).
 - It still builds when the project settings (the scene list), the build tool or the `--pin` differ, and with `--force` or `--full`.
 
@@ -289,21 +290,37 @@ in batch mode), so the editor may stay open. Only one build runs at a time; othe
 in progress and licensing timeouts. The first build seeds the copy's Library from the project's (once) and compiles every shader; later
 builds only re-import what changed.
 
-**Patch builds (code-only changes, no Unity).** When every file changed since the newest build is a script under `Assets/`
-(`.cs`, `.cs.meta`), `build` does not start Unity. It recompiles `Assembly-CSharp` with Unity's bundled Roslyn, using the
-response file the last full build used (saved in `<build>/_compile/`, taken from the build copy's
-`Library/Bee/artifacts/<hash>P.dag`, the graph whose defines include `AGENT_PLAY`), the working tree's script list, and the
-build's own `Managed/*.dll` as references. It then hardlinks the build into a new folder and replaces only
-`Managed/Assembly-CSharp.dll` (and `RuntimeInitializeOnLoads.json` when the `[RuntimeInitializeOnLoadMethod]` list changed).
-The base build is never written to, players running from it keep running, and `info`/`start` treat the result like any build
-(its record has `patchedFrom`). `tools/agentplay/DllCheck.cs` (compiled once into `Builds/AgentPlay/_tools/`) refuses the patch,
-so a full build runs instead, when a type's serialized fields changed (the built scenes and prefabs hold the old layout) or a
-type that may be a Unity object was added or removed (the build has no MonoScript for it). Scenes, prefabs, assets, packages,
-settings and `.asmdef` changes always need a full build. Compile errors fail the patch with the error list and do not fall back.
-`build --full` skips patching.
+**Light copies (only scripts changed, no Unity).** `build --by NAME --mine PATH...` makes one when everything you named that differs
+from the newest build is a script of `Assembly-CSharp`. It takes the sources that build was made from (`<build>/_compile/sources`), puts
+only your scripts in, compiles them as Unity's player build did (the build's own command, libraries and code post-processing), and
+swaps that one DLL into a folder of hard links to the build (`Builds/AgentPlay/copies/`): no disk space, no lock, any number of agents at
+once. The shared build is never written to and `latest.txt` does not change.
 
-The build compares the source and copied fingerprints before compiling. The fingerprint includes this tool, the build options and
-locked package revisions. `start` reports `sourceMatches`. Use `--require-current` for verification and omit it when deliberately
+- **Yours only.** Files you named before in this session and that still differ go in again and are listed. When your code needs
+  something another agent has just changed, exactly those files go in too, and the line says so. The second line names changed
+  scripts that are not in it: if one is yours, add it to `--mine`.
+- **`start`** takes your copy: with `--mine` the one that holds these files as they are now, without it the newest one made under this
+  name or by this session. The start record has `lightCopy`; a `note` warns when you changed a file after the copy was made, or when
+  the build does not hold your changes at all.
+- **Refused, so a full build runs** (`agentplay_copy.py`, `DllCheck.cs`), whenever a full build stores something outside that DLL: any
+  other file; stored fields, their order, type or default value; a removed script type; `[DefaultExecutionOrder]` and script `.meta`
+  settings; Burst code or anything it uses; `OnValidate`, serialization callbacks and start code of `[ExecuteAlways]` scripts; editor
+  code that takes part in a build; a library, type or member the build does not hold; a new script that a changed prefab, scene or
+  asset already uses. Once per build its unchanged sources must also compile to the very code it holds (`_compile/selftest.txt`).
+- **Cleaned up by itself**: the two newest of an agent stay, for at most six hours; never one a game runs from.
+
+`build` without `--mine` still patches the shared build when every change since then is a script, with the same checks. `build --full`
+skips both.
+
+**Room on the PC** (`agentplay_room.py`). `start` waits up to 90 s (`--room-wait`) for room and ends with exit 5 without it: at most
+`maxPlayers` games at once, which together use at most `gamesGraphicsShare` of the graphics card; the rest stays for the person at the PC. A game that Windows refuses
+Direct3D 12 because the card is full would draw only black: it is ended and started again. A player without a command for `idleMinutes`
+ends by itself (`start --idle-minutes N`, 0 = never; never with `--user-input`), and `send` then says so. Compiling light copies never uses
+more than a quarter of the processor. Limits in `tools/agentplay/agentplay.json`: `maxPlayers`, `playerGraphicsMB` (1300),
+`gamesGraphicsShare` (0.5), `diskReserveGB` (15), `idleMinutes` (30), `buildWorkers` (Unity's worker threads in a full build: a third of the PC's; 0 = Unity decides). `list` shows the light copies and the room left.
+
+The build compares the source and copied fingerprints before compiling. The fingerprint includes the build options and
+locked package revisions; an update of this tool alone does not make a build stale. `start` reports `sourceMatches`. Use `--require-current` for verification and omit it when deliberately
 inspecting an existing build.
 
 It is a normal (non-Development) build with the `AGENT_PLAY` define, which compiles the harness in. A Development build opens a

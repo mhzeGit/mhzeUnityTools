@@ -477,6 +477,8 @@ class AgentPlayTests(unittest.TestCase):
             self.assertEqual(build(["Assets/Mine/a.mat"])[0], 1, "so is a deleted file")
             self.assertEqual(build(["Assets/Mine/a.mat.meta"], force=True)[0], 1, "--force always builds")
 
+            put("ProjectSettings/AssetSources/Links/x.json", "{}")
+            self.assertEqual(build(["Assets/Other"])[0], 0, "a note about where art came from is no reason to build")
             put("ProjectSettings/EditorBuildSettings.asset", "a scene more")
             self.assertEqual(build(["Assets/Other"])[0], 1, "a changed scene list needs a build")
             put("Assets/Mine/c.mat", "1")

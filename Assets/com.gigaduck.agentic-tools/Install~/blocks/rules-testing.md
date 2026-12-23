@@ -77,25 +77,29 @@ with `attention {focus: ...}` at what your check is about; turn it off only for 
 - If the user tests it, say so in your final message and in the virtual commit description ("tests: user tests manually"). If there
   is nobody to ask, run the one batched test for player-visible or gameplay changes, and say that you did.
 
-### 4. One shared build, one player each
+### 4. Your light copy or the shared build, one player each
 
 1. Run `python tools/agentplay/agentplay.py info` first (or read `Builds/AgentPlay/latest.json`, which needs no scan). It prints when
    the newest build was made and how long it took, its Git commit, the uncommitted paths and what changed against the previous
    build, then `CURRENT` (it matches the working tree) or `STALE` with the exact files that changed since it was built.
-2. Build with `build --by <your name> --mine <every file or folder you changed>`. It answers `SHARED` when the newest build holds
-   them as they are now, even while other agents keep changing theirs, and builds only when it does not: share one build, each with
-   an own player (`start NAME --mine <the same>`). What you test depends on another agent's file: name that file too. You changed
-   nothing: start the newest build. Never `build --force` or `--full` "to be sure".
-   - `build` **patches** by itself when every change since the newest build is a script under `Assets/`: it recompiles only
-     `Assembly-CSharp` (no Unity starts) and swaps that DLL into a hardlinked copy of the build, in seconds instead of minutes.
-     Any other change (scene, prefab, asset, package, settings, `.asmdef`), a changed serialized field, or a new or removed
-     MonoBehaviour/ScriptableObject type makes it print `full build needed: <reason>` and run the full build. That is correct;
-     do not work around it.
+2. Build with `build --by <your name> --mine <every file or folder you changed>`, then `start NAME --mine <the same>`. It picks the
+   quickest way that is right and says which in one line. You changed nothing: start the newest build. Never `build --force` or
+   `--full` "to be sure".
+   - `SHARED`: the newest build holds your files as they are now.
+   - `LIGHT COPY`: you changed only scripts. In seconds, without Unity and without waiting for anybody, you get your own copy of the
+     newest build with **only your changes**; nobody else's unfinished work is in it. Fix, run the same `build` again, `start` again.
+     What you test depends on another agent's change: name that file too.
+   - `no light copy, a full build is needed: <reason>`: a scene, prefab, asset, package or setting changed, or code whose effect a
+     full build stores elsewhere (a stored field or its default value, Burst code, an execution order, `OnValidate`). It then makes
+     the full build by itself. That is correct; do not work around it.
+   - A start record with a `note` that the build does not hold your changes: you would test the old code. Build first.
    - Never start a full build per small change, never run several builds in parallel or poll `Builds/AgentPlay/build.lock`, and
      never kill a build or player you did not start. `build` blocks once and prints one result; while it waits on another
      agent's build it says so once.
 3. Every agent runs **its own instance** of that build: `start <tool>-<task-slug>`, a name nobody else uses. Never `send` to,
-   `stop` or kill another agent's player; never `stop --all`. Stop your own player when you finish.
+   `stop` or kill another agent's player; never `stop --all`. Stop your own player when you finish. `start` waits when the PC has no
+   room for one more game (number of games, graphics memory) and gives up with exit 5: stop your idle players, try later or use
+   `--headless`. A player nobody uses for 30 minutes ends by itself.
 4. Builds are tracked automatically ([`AGENT_PLAY.md`]({{RULES_TO_DOCS}}/AGENT_PLAY.md) "Build records"): time, duration, who asked,
    commit, changes since the previous build. You do not write them.
 

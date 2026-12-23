@@ -113,7 +113,7 @@
     {
       "id": "agent-play",
       "title": "Agent play testing",
-      "description": "tools/agentplay/agentplay.py: one shared standalone build (script-only changes patched in seconds), one player per agent, driven by commands; gameplay video with captions; learning playtests with a shared knowledge base, reports, a dashboard and HTTP API; the editor Play Mode claim; the testing policy and test deadlines. The player side is this package's AgentPlay harness, shared ops, recorder and AgentPlayBuild.",
+      "description": "tools/agentplay/agentplay.py: one shared standalone build, an own light copy in seconds for an agent that changed only scripts, one player per agent, driven by commands; gameplay video with captions; learning playtests with a shared knowledge base, reports, a dashboard and HTTP API; the editor Play Mode claim; the testing policy and test deadlines. The player side is this package's AgentPlay harness, shared ops, recorder and AgentPlayBuild.",
       "default": true,
       "items": [
         {

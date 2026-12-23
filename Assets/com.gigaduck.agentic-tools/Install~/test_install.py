@@ -32,8 +32,13 @@ def build_cs():
         return None
     out = Path(tempfile.mkdtemp(prefix="agentic-cs-"))
     obj = Path(tempfile.mkdtemp(prefix="agentic-cs-obj-"))
-    proc = subprocess.run(["dotnet", "build", str(HERE / "tests" / "cs"), "-c", "Release", "-o", str(out), "-nologo",
-                           "-p:BaseIntermediateOutputPath=%s/" % obj], capture_output=True, text=True, timeout=600)
+    # Written here and not kept in tests/cs: a Unity repository ignores *.csproj, so a checkout would not have it.
+    major = subprocess.run(["dotnet", "--version"], capture_output=True, text=True, timeout=60).stdout.split(".")[0]
+    project = obj / "AgenticInstallerCli.csproj"
+    project.write_text("""<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net%s.0</TargetFramework>
+<EnableDefaultCompileItems>false</EnableDefaultCompileItems><LangVersion>9.0</LangVersion><Nullable>disable</Nullable></PropertyGroup>
+<ItemGroup><Compile Include="%s" /><Compile Include="%s" /></ItemGroup></Project>""" % (major, HERE / "tests" / "cs" / "*.cs", PACKAGE / "Editor" / "Installer" / "*.cs"), encoding="utf-8")
+    proc = subprocess.run(["dotnet", "build", str(project), "-c", "Release", "-o", str(out), "-nologo"], capture_output=True, text=True, timeout=600)
     if proc.returncode != 0:
         raise AssertionError("C# installer does not build:\n" + proc.stdout[-3000:])
     CS_BUILD = str(out / "AgenticInstallerCli.dll")
@@ -190,7 +195,7 @@ class InstallerTests(unittest.TestCase):
         for root in s.roots.values():
             state = json.loads((root / ".agentic-tools.json").read_text())
             state["files"]["tools/agentplay/agentplay.py"] = install.file_hash(old_file)
-            text = (root / "Docs/rules/GIT.md").read_text()
+            text = (root / "Docs/rules/GIT.md").read_text(encoding="utf-8")
             state["blocks"]["Docs/rules/GIT.md#git"] = install.sha(install.find_block(text, "html", "git")[2].encode())
             state["version"] = "0.9.0"
             (root / ".agentic-tools.json").write_text(json.dumps(state, indent=2) + "\n")
@@ -199,7 +204,7 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("UPDATE   Docs/rules/GIT.md#git", out)
         data = (s.root / "tools/agentplay/agentplay.py").read_bytes()
         self.assertIn(b"\r\n", data, "an updated file keeps its CRLF endings")
-        self.assertEqual(install.normalized(data), (HERE / "files/tools/agentplay/agentplay.py").read_bytes())
+        self.assertEqual(install.normalized(data), install.normalized((HERE / "files/tools/agentplay/agentplay.py").read_bytes()))
         self.assertEqual(s.state()["version"], json.loads((PACKAGE / "package.json").read_text())["version"])
         self.assertIn("0 change(s)", s.run())
 
@@ -210,12 +215,13 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse(s.exists(".claude/skills"))
         agents = s.read("AGENTS.md")
         self.assertLess(agents.index("begin testing"), agents.index("begin taskboard"))
-        s.run("--set", "RULES_DIR=docs/agents", "--set", "DOCS_DIR=docs")
-        self.assertTrue(s.exists("docs/agents/GIT.md"))
+        # Other names, not only other capitals: for Windows "docs" and "Docs" are one folder.
+        s.run("--set", "RULES_DIR=manual/agents", "--set", "DOCS_DIR=manual")
+        self.assertTrue(s.exists("manual/agents/GIT.md"))
         self.assertFalse(s.exists("Docs/rules/GIT.md"), "rule docs move with the variable")
-        self.assertIn("[AGENTS.md](../../AGENTS.md)", s.read("docs/agents/GIT.md"))
-        self.assertIn("](docs/agents/TESTING.md)", s.read("AGENTS.md"))
-        self.assertIn("(../AGENT_PLAY.md)", s.read("docs/agents/TESTING.md"))
+        self.assertIn("[AGENTS.md](../../AGENTS.md)", s.read("manual/agents/GIT.md"))
+        self.assertIn("](manual/agents/TESTING.md)", s.read("AGENTS.md"))
+        self.assertIn("(../AGENT_PLAY.md)", s.read("manual/agents/TESTING.md"))
         s.run("--disable", "taskboard")
         self.assertFalse(s.exists("tools/taskboard"))
         self.assertNotIn("begin taskboard", s.read("AGENTS.md"))

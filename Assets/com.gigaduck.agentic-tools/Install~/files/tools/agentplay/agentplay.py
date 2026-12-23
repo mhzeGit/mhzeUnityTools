@@ -7,8 +7,8 @@ own save file. See Docs/AGENT_PLAY.md. Standard library only. Installed from the
 Project settings: tools/agentplay/agentplay.json; project commands: tools/agentplay/agentplay_project.py.
 
   agentplay.py info [--files]                  newest build: age, commit, changes; exit 0 current, 3 stale, 2 none
-  agentplay.py build --by NAME --mine PATH...  build the player if YOUR files are not in the newest build (editor may
-                                               stay open); script-only changes are patched in seconds without Unity
+  agentplay.py build --by NAME --mine PATH...  make YOUR changes testable, the quickest way that is right: SHARED (the newest build
+                                               holds them), LIGHT COPY (only scripts changed: seconds, no Unity), or a full build
   agentplay.py start NAME [--headless] ...     start a player called NAME
   agentplay.py send NAME '{"op":"status"}'     send one command and print the answer
   agentplay.py shot NAME --pos 1,2,3 --look 4,5,6 [--as hall]
@@ -45,7 +45,9 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-import agentplay_sound  # beside this file
+import agentplay_copy  # these three lie beside this file
+import agentplay_room
+import agentplay_sound
 
 def find_root():
     """The Unity project this tool belongs to: the nearest folder above it with ProjectSettings/ProjectVersion.txt."""
@@ -87,6 +89,10 @@ BUILD_OPTIONS = ("-batchmode", "-buildTarget", "Win64", "-executeMethod",
                  CONFIG.get("buildMethod") or "Gigaduck.AgenticTools.AgentPlay.AgentPlayBuild.BuildFromCommandLine")
 BUILD_ENV = {"AGENTPLAY_BUILD": "1"}
 INPUT_FOLDERS = ("Assets", "Packages", "ProjectSettings")
+# Part of every build's name. Change it when builds made by an older tool must no longer be used (other build options, another way to
+# drive the player); not for every change of this file, or an update of the tool would cost everybody a full build. This value is what
+# version 1.14.0 wrote, so its builds stay valid.
+BUILD_RECIPE = "be6c1a8b1c851ef7ba19f5d71deebf24bd3ed6dfee14103a77ef79a9672668fd"
 
 
 def fail(message, code=1):
@@ -101,23 +107,22 @@ def scan_sources(root=None):
     (build options, this tool, unresolved packages); `files` maps "Assets/x.cs" to "size|signature". The stamp is a
     hash of both; the file map is kept with each build so a later build can list exactly what changed."""
     root = ROOT if root is None else root
-    extras = [repr((BUILD_OPTIONS, BUILD_ENV)), hashlib.sha256(Path(__file__).read_bytes()).hexdigest()]
+    extras = [repr((BUILD_OPTIONS, BUILD_ENV)), BUILD_RECIPE]
     files = {}
 
     def walk(top, label):
-        stack = [top]
+        stack, cut = [str(top)], len(str(top)) + 1  # plain text paths: pathlib took most of the time of this scan
         while stack:
             with os.scandir(stack.pop()) as it:
                 for entry in it:
                     if entry.is_dir(follow_symlinks=False):
                         if entry.name != ".git":
-                            stack.append(Path(entry.path))
+                            stack.append(entry.path)
                     else:
                         st = entry.stat(follow_symlinks=False)
-                        path = Path(entry.path)
-                        name = f"{label}/{path.relative_to(top).as_posix()}"
-                        if path.suffix.lower() in {".cs", ".asmdef", ".asmref", ".json"} or label == "ProjectSettings":
-                            signature = hashlib.sha256(path.read_bytes()).hexdigest()
+                        name = label + "/" + entry.path[cut:].replace(os.sep, "/")
+                        if entry.name.lower().endswith((".cs", ".asmdef", ".asmref", ".json")) or label == "ProjectSettings":
+                            signature = hashlib.sha256(Path(entry.path).read_bytes()).hexdigest()
                         else:
                             signature = str(st.st_mtime_ns)
                         files[name] = f"{st.st_size}|{signature}"
@@ -186,6 +191,9 @@ def latest_build():
 
 KINDS = {".cs": "code", ".asmdef": "code", ".asmref": "code", ".unity": "scene", ".prefab": "prefab",
          ".shader": "shader", ".shadergraph": "shader", ".hlsl": "shader", ".cginc": "shader"}
+# Notes about where an art file came from (the asset-sources package): only its editor window reads them. They are in the fingerprint of older
+# builds, but a new one is no reason to build.
+NOTES = "ProjectSettings/AssetSources/"
 LISTED_FILES = 60  # changed files stored in the record; `info --files` prints them all
 
 
@@ -200,6 +208,7 @@ def kind_of(name):
 
 def change_summary(old, new):
     """Diff two file maps from scan_sources. Pure and cheap; works on uncommitted work because it never asks Git."""
+    old, new = ({n: v for n, v in files.items() if not n.startswith(NOTES)} for files in (old, new))
     added = sorted(set(new) - set(old))
     deleted = sorted(set(old) - set(new))
     modified = sorted(name for name in set(new) & set(old) if new[name] != old[name])
@@ -396,7 +405,8 @@ def resolve_pins(specs):
         name, rev = spec.split("=", 1)
         if rev == "committed":
             if committed is None:
-                proc = subprocess.run(["git", "-C", str(ROOT), "show", "HEAD:Packages/manifest.json"], capture_output=True, text=True)
+                proc = subprocess.run(["git", "-C", str(ROOT), "show", "HEAD:Packages/manifest.json"], capture_output=True, text=True,
+                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 committed = json.loads(proc.stdout).get("dependencies", {}) if proc.returncode == 0 else {}
             url = committed.get(name, "")
             if "#" not in url:
@@ -440,6 +450,16 @@ def same_resolution(before, after, ignore):
     return a == b
 
 
+def worker_limit():
+    """Unity's switch for fewer worker threads: AGENTPLAY_BUILD_WORKERS or "buildWorkers" in agentplay.json, else a third of the PC's threads
+    (from 12 on); 0 = Unity decides. Unity starts a worker for every thread of the PC. When something holds the build to a part of the
+    processor, they are too many and wake each other millions of times a second: reading the stored shader variants then takes more than an
+    hour instead of a minute. Not part of the build's fingerprint: the result is the same."""
+    count, threads = os.environ.get("AGENTPLAY_BUILD_WORKERS") or CONFIG.get("buildWorkers"), os.cpu_count() or 1
+    count = int(count) if count is not None else threads // 3 if threads >= 12 else 0
+    return ["-job-worker-count", str(count)] if count > 0 else []
+
+
 def build_once(timeout):
     """One sync and batch-mode build. Returns (stamp, summary, compile errors, file map); a stamp of None means it failed."""
     for attempt in range(3):
@@ -465,7 +485,7 @@ def build_once(timeout):
     env = dict(os.environ, **BUILD_ENV)
     env.pop("UNITY_MCP_ALLOW_BATCH", None)  # the build copy must never register with the agents' MCP server
     try:
-        proc = subprocess.run([str(unity_exe()), "-projectPath", str(CLONE), *BUILD_OPTIONS,
+        proc = subprocess.run([str(unity_exe()), "-projectPath", str(CLONE), *BUILD_OPTIONS, *worker_limit(),
                                "-agentOut", str(STAGE), "-logFile", str(log)], timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         return None, "did not finish within %ds; see %s" % (timeout, log), [], None
@@ -505,13 +525,11 @@ def cmd_shader_report(args):
         BUILD_LOCK.unlink(missing_ok=True)
 
 
-# ------------------------------------------------------------------ patch (code-only changes, no Unity)
-# When every change since the newest build is a script in Assets/, `build` recompiles only Assembly-CSharp with the
-# same Roslyn command line Unity's player build used, and swaps that one DLL into a hardlinked copy of the build.
-# No Unity process starts. Our assemblies are not changed by Unity's IL post-processing (checked 2026-11-08:
-# only Unity.Collections and URP packages are), so the DLL equals what a full build would produce.
-# DllCheck refuses a patch whose changes the built scene/prefab data or script list cannot follow; then `build`
-# falls back to a full build by itself.
+# ------------------------------------------------------------------ code-only changes, no Unity
+# Changed scripts need no Unity: agentplay_copy.py compiles Assembly-CSharp again as Unity's player build did and swaps that one DLL
+# into a hardlinked copy of the build. `build --mine` makes such a light copy for one agent, with only that agent's scripts;
+# `build` without --mine patches the shared build with every saved script. Whatever a swapped DLL cannot do truthfully is refused,
+# and a full build runs.
 
 PLAYER_ASSEMBLY = "Assembly-CSharp"
 COMPILE_DIR = "_compile"  # in each build: the player compile command it was made with
@@ -537,29 +555,43 @@ def run_quiet(cmd, cwd=None, timeout=600):
                           timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
-def dllcheck_tool():
-    """Compile tools/agentplay/DllCheck.cs once (and again when it changes) with Unity's bundled .NET (8 or later)."""
-    source = Path(__file__).with_name("DllCheck.cs")
-    out = TOOLS / "DllCheck.dll"
-    digest = hashlib.sha256(source.read_bytes() + b"rollForward=Major").hexdigest()[:12]
-    marker = TOOLS / "DllCheck.stamp"
-    if out.exists() and marker.exists() and marker.read_text() == digest:
+def cs_source(name):
+    return Path(__file__).with_name(name + ".cs")
+
+
+def cs_tool(name, libraries=()):
+    """Compile tools/agentplay/NAME.cs once (and again when it changes) with Unity's bundled .NET (8 or later)."""
+    source = cs_source(name)
+    out = TOOLS / (name + ".dll")
+    digest = hashlib.sha256(source.read_bytes() + "".join(str(l) for l in libraries).encode() + b"rollForward=Major").hexdigest()[:12]
+    marker = TOOLS / (name + ".stamp")
+
+    def ready():
+        return out.exists() and marker.exists() and marker.read_text() == digest
+
+    if ready():
         return out
-    TOOLS.mkdir(parents=True, exist_ok=True)
-    packs = list((dotnet_exe().parent / "packs" / "Microsoft.NETCore.App.Ref").glob("*/ref/net*"))
-    if not packs:
-        fail("the .NET reference assemblies are not in Unity's .NET SDK")
-    pack = max(packs, key=lambda p: [int(n) for n in re.findall(r"\d+", p.parts[-3])])  # .NET 8 up to Unity 6000.6, 10 from 6000.7
-    refs, version = sorted(pack.glob("*.dll")), pack.parts[-3]
-    proc = run_quiet([dotnet_exe(), "exec", csc_dll(), "/nologo", "/noconfig", "/nostdlib", "/target:exe", "/langversion:latest",
-                      "/nullable:disable", "/out:" + str(out), *("/r:" + str(r) for r in refs), str(source)])
-    if proc.returncode != 0:
-        fail("DllCheck did not compile:\n" + proc.stdout[-2000:])
-    (TOOLS / "DllCheck.runtimeconfig.json").write_text(json.dumps(
-        {"runtimeOptions": {"tfm": pack.name, "rollForward": "Major",
-                            "framework": {"name": "Microsoft.NETCore.App", "version": version}}}), encoding="utf-8")
-    marker.write_text(digest)
-    return out
+    with agentplay_room.locked(TOOLS / "compile.lock"):  # several agents may need it for the first time at the same moment
+        if ready():
+            return out
+        packs = list((dotnet_exe().parent / "packs" / "Microsoft.NETCore.App.Ref").glob("*/ref/net*"))
+        if not packs:
+            fail("the .NET reference assemblies are not in Unity's .NET SDK")
+        pack = max(packs, key=lambda p: [int(n) for n in re.findall(r"\d+", p.parts[-3])])  # .NET 8 up to Unity 6000.6, 10 from 6000.7
+        refs, version = [*sorted(pack.glob("*.dll")), *libraries], pack.parts[-3]
+        proc = run_quiet([dotnet_exe(), "exec", csc_dll(), "/nologo", "/noconfig", "/nostdlib", "/target:exe", "/optimize+", "/langversion:latest",
+                          "/nullable:disable", "/out:" + str(out), *("/r:" + str(r) for r in refs), str(source)])
+        if proc.returncode != 0:
+            fail("%s did not compile:\n%s" % (name, proc.stdout[-2000:]))
+        (TOOLS / (name + ".runtimeconfig.json")).write_text(json.dumps(
+            {"runtimeOptions": {"tfm": pack.name, "rollForward": "Major",
+                                "framework": {"name": "Microsoft.NETCore.App", "version": version}}}), encoding="utf-8")
+        marker.write_text(digest)
+        return out
+
+
+def dllcheck_tool():
+    return cs_tool("DllCheck")
 
 
 AGENT_DEFINE = "-define:AGENT_PLAY"
@@ -590,27 +622,7 @@ def save_compile_command(stage):
         source = dag / (PLAYER_ASSEMBLY + suffix)
         if source.exists():
             shutil.copy2(source, target / source.name)
-
-
-def player_sources():
-    """Assets/ scripts that Unity compiles into Assembly-CSharp: not under an Editor folder, not in a folder
-    with its own .asmdef/.asmref, not in Plugins/Standard Assets (firstpass). Matches Unity's list (checked 2026-11-08)."""
-    owned, sources = [], []
-    for folder, dirs, names in os.walk(ROOT / "Assets"):
-        if any(n.endswith((".asmdef", ".asmref")) for n in names):
-            owned.append(Path(folder))
-    owned_set = {p.as_posix() for p in owned}
-    for folder, dirs, names in os.walk(ROOT / "Assets"):
-        rel = Path(folder).relative_to(ROOT)
-        parts = rel.parts
-        if any(p.lower() == "editor" for p in parts) or (len(parts) > 1 and parts[1] in ("Plugins", "Standard Assets", "Pro Standard Assets")):
-            dirs[:] = []
-            continue
-        if Path(folder).as_posix() in owned_set:
-            dirs[:] = []
-            continue
-        sources += [(rel / n).as_posix() for n in names if n.endswith(".cs")]
-    return sorted(sources)
+    agentplay_copy.save_postprocess_command(target)
 
 
 def patch_reason(change):
@@ -620,48 +632,6 @@ def patch_reason(change):
         if not (name.startswith("Assets/") and (name.endswith(".cs") or name.endswith(".cs.meta"))):
             return "%s is not a script" % name
     return None
-
-
-def compile_patch(base, out_dir):
-    """Recompile Assembly-CSharp from the working tree, referencing the base build's own DLLs. Returns (dll, errors)."""
-    command = base / COMPILE_DIR
-    rsp = command / (PLAYER_ASSEMBLY + ".rsp")
-    if not is_agent_rsp(rsp):
-        dag = player_dag()
-        if dag is None:
-            return None, ["no player compile command saved; a full build records one"]
-        command, rsp = dag, dag / (PLAYER_ASSEMBLY + ".rsp")
-    managed = base / "AgentPlay_Data" / "Managed"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    dll = out_dir / (PLAYER_ASSEMBLY + ".dll")
-    lines = []
-    for line in rsp.read_text(encoding="utf-8").splitlines():
-        if not line or line.endswith('.cs"') or line.startswith(("-out:", "-refout:")):
-            continue
-        match = re.match(r'^(-r:|-analyzer:|/additionalfile:)"(.*)"$', line)
-        if match:
-            flag, path = match.groups()
-            if flag == "-r:" and "/Bee/artifacts/" in path:
-                path = str(managed / (Path(path).name[:-len(".ref.dll")] + ".dll"))  # the build's own copy
-                if not Path(path).exists():
-                    return None, ["the build has no %s" % Path(path).name]
-            elif flag == "/additionalfile:":
-                path = str(command / Path(path).name)
-            elif not Path(path).is_absolute():
-                path = str(CLONE / path)
-            line = '%s"%s"' % (flag, path)
-        lines.append(line)
-    lines.append('-out:"%s"' % dll)
-    lines += ['"%s"' % s for s in player_sources()]
-    patch_rsp = out_dir / "patch.rsp"
-    patch_rsp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    extra = [command / (PLAYER_ASSEMBLY + ".rsp2")]
-    proc = run_quiet([dotnet_exe(), "exec", csc_dll(), "/nostdlib", "/noconfig", "/shared", "@" + str(patch_rsp),
-                      *("@" + str(p) for p in extra if p.exists())], cwd=ROOT)
-    if proc.returncode != 0 or not dll.exists():
-        errors = [l.strip() for l in proc.stdout.splitlines() if "error CS" in l]
-        return None, (errors or [proc.stdout[-1500:]])[:12]
-    return dll, []
 
 
 def link_tree(source, target):
@@ -692,40 +662,33 @@ def try_patch(base, files, stamp, by, began, inputs_at=0):
     reason = patch_reason(change)
     if reason:
         return None, reason
+    changes = agentplay_copy.changed(files, old)
     work = HOME / "_patch"
     shutil.rmtree(work, ignore_errors=True)
-    dll, errors = compile_patch(base, work)
-    if dll is None:
-        return None, "compile failed:\n  " + "\n  ".join(errors)
-    managed = base / "AgentPlay_Data" / "Managed"
-    proc = run_quiet([dotnet_exe(), dllcheck_tool(), managed / (PLAYER_ASSEMBLY + ".dll"), dll])
-    if proc.returncode != 0:
-        return None, "DllCheck failed: " + (proc.stderr or proc.stdout)[-800:]
-    check = json.loads(proc.stdout)
-    blockers = (["serialized fields changed in " + t for t in check["layout"]]
-                + ["new Unity object type " + t for t in check["added"]]
-                + ["removed Unity object type " + t for t in check["removed"]])
-    if blockers:
-        return None, "the built scene data cannot follow: " + "; ".join(blockers[:6])
+    try:
+        sources = agentplay_copy.save_sources(base, old)
+        scripts, outside = agentplay_copy.sort_changes(changes, old, files, sources)
+        agentplay_copy.take(scripts, work / "own")
+        tested = agentplay_copy.start_self_test(base)
+        dll = agentplay_copy.compile_game(base, scripts, work / "own", work / "code")
+        tested()
+        check = agentplay_copy.check_code(base, dll)
+    except agentplay_copy.CompileError as error:
+        return None, "compile failed:\n  %s" % error
+    except (agentplay_copy.Refused, OSError, subprocess.SubprocessError) as why:
+        return None, str(why)
     if STAGE.exists():
         shutil.rmtree(STAGE)
     link_tree(base, STAGE)
-    replace_file(STAGE / "AgentPlay_Data" / "Managed" / (PLAYER_ASSEMBLY + ".dll"), dll.read_bytes())
-    if check["runtimeInitChanged"]:
-        init_path = STAGE / "AgentPlay_Data" / "RuntimeInitializeOnLoads.json"
-        data = json.loads(init_path.read_text(encoding="utf-8"))
-        kept = [e for e in data["root"] if e.get("assemblyName") != PLAYER_ASSEMBLY]
-        data["root"] = kept + [dict(e, assemblyName=PLAYER_ASSEMBLY, isUnityClass=False) for e in check["runtimeInit"]]
-        replace_file(init_path, json.dumps(data, separators=(",", ":")).encode("utf-8"))
-    if is_agent_rsp(base / COMPILE_DIR / (PLAYER_ASSEMBLY + ".rsp")):
-        shutil.copytree(base / COMPILE_DIR, STAGE / COMPILE_DIR)
-    else:
-        save_compile_command(STAGE)
+    agentplay_copy.swap_code(base, STAGE, dll, check)
+    shutil.copytree(base / COMPILE_DIR, STAGE / COMPILE_DIR, ignore=shutil.ignore_patterns(agentplay_copy.SOURCES, "selftest.txt"))
     summary = "patched %s.dll onto %s (%s; no Unity)" % (PLAYER_ASSEMBLY, base.name, change["text"])
     (STAGE / "build-result.txt").write_text(summary, encoding="utf-8")
     info = make_info(stamp, summary, files, base, began, 1, by, inputs_at)
     info["patchedFrom"] = base.name
     name, info = promote(stamp, info, files)
+    with contextlib.suppress(agentplay_copy.Refused):
+        agentplay_copy.save_sources(HOME / name, files)  # now, while the working tree still holds them
     return name, None
 
 
@@ -763,6 +726,14 @@ def missing_from(old, files, names):
     return [n for n in names if files_at(files, n) != files_at(old, n)]
 
 
+def same_inputs(build, extras, files):
+    """The build is made from exactly what is saved now."""
+    if build.name.endswith("-" + stamp_of(extras, files)):
+        return True
+    old = read_manifest(build)
+    return old is not None and build.name.endswith("-" + stamp_of(extras, old)) and not change_summary(old, files)["total"]
+
+
 def share_problem(build, extras, files, names, asked=0, pins=None):
     """Why the caller cannot use `build` as it is, or None when it can: it holds all of his files (`names`), or, when he
     named none, it was started after he asked (`asked`), so everything he had saved is in it. `pins`: the --pin he wants."""
@@ -773,7 +744,7 @@ def share_problem(build, extras, files, names, asked=0, pins=None):
         return "it was made with other package pins (--pin)"
     if not build.name.endswith("-" + stamp_of(extras, old)):
         return "the build tool, its options or a local package changed"
-    if files_at(old, "ProjectSettings") != files_at(files, "ProjectSettings"):
+    if change_summary(files_at(old, "ProjectSettings"), files_at(files, "ProjectSettings"))["total"]:
         return "the project settings (such as the scene list) changed"
     if names:
         missing = missing_from(old, files, names)
@@ -795,32 +766,77 @@ def print_shared(build, files, names):
             print("Is one of these yours? Then: build --mine <your files>")
 
 
+def make_light_copy(build, extras, files, mine, by):
+    """Tries to serve --mine with a light copy of the newest build. True when it answered; False when a full build is needed."""
+    began = time.time()
+    old = read_manifest(build)
+    if old is None or not missing_from(old, files, mine):
+        return False  # not these files are the reason to build (the scene list, for example)
+    names = agentplay_copy.remember(by, mine, files, old)
+    if (read_info(build) or {}).get("pinOverrides", {}) != PIN_OVERRIDES or not build.name.endswith("-" + stamp_of(extras, old)):
+        print("no light copy, a full build is needed: the newest build has other build options or package pins", flush=True)
+        return False
+    try:
+        info, nothing = agentplay_copy.make(build, names, files, by, began)
+    except agentplay_copy.CompileError as error:
+        fail("your scripts do not compile on the newest build:\n  %s\nFix them and run build again. When they need a change another agent has not "
+             "finished, wait for it to land." % error)
+    except agentplay_copy.Refused as why:
+        print("no light copy, a full build is needed: %s" % why, flush=True)
+        return False
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:  # never in the way of the build it stands in for
+        print("no light copy (%s: %s), a full build is needed" % (type(error).__name__, str(error)[:200]), flush=True)
+        return False
+    if nothing:
+        print("NOTHING TO BUILD: %s. Use the newest build: start NAME" % nothing)
+        return True
+    print(agentplay_copy.describe(info))
+    print("Start it: start NAME --mine <the same files>. Your changes only: other agents' later work is not in it"
+          + (" (%d script(s), such as %s; if one is yours, add it to --mine)" % (len(info["notIn"]), agentplay_copy.list_names(info["notIn"])) if info["notIn"] else ""))
+    if info["dataNotIn"]:
+        print("NOT IN IT: %s changed too and use(s) your script(s). If that is your work, name it as well: it needs a full build" % agentplay_copy.list_names(info["dataNotIn"]))
+    again = [n for n in info["own"] if n not in info["borrowed"] and not any(files_at({n: 1}, m) for m in mine)]
+    if again:
+        print("Also in it, because you named them before: " + agentplay_copy.list_names(again, 8))
+    agentplay_copy.prune()
+    return True
+
+
 def cmd_build(args):
     asked = time.time()
     PIN_OVERRIDES.update(resolve_pins(args.pin))
     mine = own_paths(args.mine)
     share = not args.force and not args.full
+    refused = None  # the build a light copy was refused for: patching it with even more changes would be refused as well
     if mine and share and latest_build() is not None:  # his files may be in it already: then he need not even queue
         build = latest_build()
         extras, files = scan_sources()
         if share_problem(build, extras, files, mine, pins=PIN_OVERRIDES) is None:
             print_shared(build, files, mine)
             return
+        if make_light_copy(build, extras, files, mine, args.by):
+            return
+        refused = build
     acquire_build_lock()
     try:
         current = latest_build()
         inputs_at = time.time()  # everything saved before this moment is in the scan, so in the build made from it
         extras, files = scan_sources()
         stamp = stamp_of(extras, files)
-        if current is not None and current.name.endswith("-" + stamp) and not args.force:
+        if current is not None and same_inputs(current, extras, files) and not args.force:
             recorded = read_info(current)
             print("UP TO DATE " + (one_line(recorded) if recorded else current.name))
             return
         if current is not None and share and share_problem(current, extras, files, mine, asked, PIN_OVERRIDES) is None:
             print_shared(current, files, mine)
             return
+        if mine and share and current is not None and current != refused:
+            # Somebody else's full build has just ended: it does not hold these files, but it may serve as the base of a light copy.
+            if make_light_copy(current, extras, files, mine, args.by):
+                return
+            refused = current
         began = time.time()
-        if current is not None and not args.full and not args.force:
+        if current is not None and not args.full and not args.force and current != refused:
             name, reason = try_patch(current, files, stamp, args.by, began, inputs_at)
             if name is not None:
                 print("PATCHED %s in %.1fs (code-only change: swapped Assembly-CSharp.dll, no Unity started)" % (name, time.time() - began))
@@ -828,6 +844,10 @@ def cmd_build(args):
             if reason.startswith("compile failed"):
                 fail("%s\nFix the compile errors (or wait for the other agent's edit to land) and run build again." % reason)
             print("full build needed: " + reason, flush=True)
+        size = re.search(r"(\d+)MB", str((read_info(current) or {}).get("unity"))) if current is not None else None
+        no_disk = agentplay_room.disk_problem(int(size.group(1)) / 1024 if size else 3)
+        if no_disk:
+            fail(no_disk)
         attempt = 0
         while True:
             attempt += 1
@@ -848,6 +868,8 @@ def cmd_build(args):
         if PIN_OVERRIDES:
             made["pinOverrides"] = dict(PIN_OVERRIDES)  # not what the working tree pins: say so wherever the build is read
         name, info = promote(stamp, made, files)
+        with contextlib.suppress(agentplay_copy.Refused):
+            agentplay_copy.save_sources(HOME / name, files)  # what light copies of this build are compiled from
         print("BUILT %s in %.0fs, %d attempt(s) (%s)" % (name, time.time() - began, attempt, summary))
         print(one_line(info))
     finally:
@@ -863,7 +885,7 @@ def cmd_info(args):
     info = read_info(build)
     print(one_line(info) if info else "%s (made before build records existed)" % build.name)
     extras, files = scan_sources()
-    if build.name.endswith("-" + stamp_of(extras, files)):
+    if same_inputs(build, extras, files):
         print("STATUS: CURRENT - the build matches the working tree; start your own player from it, do not rebuild")
         overrides = (read_info(build) or {}).get("pinOverrides")
         if overrides:
@@ -876,6 +898,11 @@ def cmd_info(args):
         if problem is None:
             print("STATUS: CURRENT FOR YOUR FILES - it holds them as they are now; start your own player from it, do not rebuild")
             return
+        for path, own in agentplay_copy.all_copies():
+            manifest = agentplay_copy.effective_manifest(path, own)
+            if own.get("agent") == agentplay_copy.agent_id() and manifest is not None and not missing_from(manifest, files, mine):
+                print("STATUS: CURRENT FOR YOUR FILES in your light copy %s: start NAME --mine <the same files>" % path.name)
+                return
         print("NOT FOR YOUR FILES: " + problem)
     old = read_manifest(build)
     if old is None:
@@ -929,6 +956,7 @@ def start_job(job):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.with_suffix(".seen").unlink(missing_ok=True)
     env = dict(os.environ, AGENTPLAY_JOB=job, PYTHONIOENCODING="utf-8")
+    env.setdefault("AGENTPLAY_AGENT", agentplay_copy.agent_id())  # detached from its session, it still works for the same agent
     with open(path, "wb") as out:
         proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve())] + argv, stdout=out, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, env=env,
@@ -1047,7 +1075,9 @@ def require_running(name):
     folder = run_dir(name)
     pid = instance_pid(folder)
     if not pid or not pid_alive(pid, EXE):
-        fail("player '%s' is not running: agentplay.py start %s. Log: %s" % (name, name, folder / "player.log"), 2)
+        closed = folder / "closed.txt"
+        fail("player '%s' is not running%s: agentplay.py start %s. Log: %s" % (
+            name, " (%s)" % closed.read_text() if closed.exists() else "", name, folder / "player.log"), 2)
     return folder, pid
 
 
@@ -1096,18 +1126,32 @@ def check_silent(proc):
     return {"muted": True, "sessions": len(found)}
 
 
+def graphics_refused(folder, boot):
+    """Direct3D 12 was refused (the card's memory is full) and Unity fell back to another interface, for which an agent build holds no
+    shaders: every picture would be black."""
+    if boot.get("graphics") in (None, "Direct3D12", "Null"):
+        return False
+    with contextlib.suppress(OSError):
+        return "failed to create D3D12 device" in (folder / "player.log").read_text(encoding="utf-8", errors="replace")
+    return False
+
+
 def start_player(name, scene="", headless=False, window=True, res="640x360", fps=0, scale=1.0, script=None,
-                 timeout=180, require_current=False, audio=False, mine=None, user_input=False):
-    """Starts player NAME from the newest build and waits for its boot answer. Returns the start record (dict)."""
+                 timeout=180, require_current=False, audio=False, mine=None, user_input=False, idle_minutes=None, room_wait=90):
+    """Starts player NAME and waits for its boot answer. Returns the start record (dict). It starts from the newest shared build, or from
+    the light copy `build --mine` made for the same agent."""
     build = latest_build()
     if build is None:
         fail("no build yet: run agentplay.py build", 2)
     names = own_paths(mine)
     extras, files = scan_sources()
-    current = build.name.endswith("-" + stamp_of(extras, files))
+    current = same_inputs(build, extras, files)
+    copy = note = None
+    if not current:
+        build, copy, note = agentplay_copy.choose(name, names, files, build, lambda n: share_problem(build, extras, files, n) is None)
     if require_current and not current:
-        fail(f"build {build.name} is stale: run agentplay.py build", 2)
-    problem = share_problem(build, extras, files, names) if names and not current else None
+        fail(f"build {build.name} is stale: run agentplay.py build" + (" (a light copy never matches the whole tree: use --mine <your files> instead)" if copy else ""), 2)
+    problem = share_problem(build, extras, files, names) if names and not current and copy is None else None
     if problem:
         fail("build %s cannot test your files (%s): run agentplay.py build --mine <your files>" % (build.name, problem), 2)
     folder = run_dir(name)
@@ -1143,16 +1187,38 @@ def start_player(name, scene="", headless=False, window=True, res="640x360", fps
         cmd += ["-agent-scene", scene]
     if script:
         cmd += ["-agent-script", str(Path(script).resolve())]
-    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, startupinfo=startupinfo,
-                            creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
-    (folder / "pid.txt").write_text(str(proc.pid))
-    (folder / "build.txt").write_text(build.name)
-    if audio:
-        (folder / "audio.txt").write_text("sound asked for with --audio")  # `sound` does not report this one
-    # The boot command loads the scene; wait for its answer so the first real command finds a ready game.
-    with MuteWhileStarting(proc.pid) if not audio else contextlib.nullcontext():
-        answer = wait_answer(folder, proc.pid, "boot", timeout)
+    for attempt in range(3):
+        with agentplay_room.for_one_game(headless, room_wait) as place:
+            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, startupinfo=startupinfo,
+                                    creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+            agentplay_room.started(place, proc.pid)
+            (folder / "pid.txt").write_text(str(proc.pid))
+            (folder / "build.txt").write_text(build.name)
+            if audio:
+                (folder / "audio.txt").write_text("sound asked for with --audio")  # `sound` does not report this one
+            # The boot command loads the scene; wait for its answer so the first real command finds a ready game.
+            with MuteWhileStarting(proc.pid) if not audio else contextlib.nullcontext():
+                answer = wait_answer(folder, proc.pid, "boot", timeout)
+        if headless or not graphics_refused(folder, answer):
+            break
+        stop_one(name)
+        if attempt == 2:
+            fail("the graphics card has no memory for another game (Direct3D 12 was refused three times), so its pictures would be black: "
+                 "stop your idle players or try again later", 5)
+        print("the graphics card's memory is full, so the game was ended and starts again", file=sys.stderr, flush=True)
+        for old in ("inbox", "outbox"):
+            shutil.rmtree(folder / old, ignore_errors=True)
+        time.sleep(5)
+    agentplay_room.track(folder, 0 if user_input else agentplay_room.setting("idleMinutes", 30) if idle_minutes is None else idle_minutes)
+    agentplay_room.ensure_keeper()
     record = {"started": name, "pid": proc.pid, "build": build.name, "sourceMatches": current, "folder": str(folder), "boot": answer}
+    if copy is not None:
+        record["lightCopy"] = {"of": copy["base"], "yourFiles": [n for n in copy["own"] if n not in copy["borrowed"]]}
+        if copy["borrowed"]:
+            record["lightCopy"]["alsoFromOthers"] = copy["borrowed"]
+    if note:
+        record["note"] = note
+        print("NOTE: " + note, file=sys.stderr, flush=True)
     if not audio:
         record["windowsSound"] = check_silent(proc)
     return record
@@ -1184,7 +1250,8 @@ def cmd_sound(args):
 
 def cmd_start(args):
     record = start_player(args.name, args.scene, args.headless, not args.batchmode, args.res, args.fps, args.scale,
-                          args.script, args.timeout, args.require_current, args.audio, args.mine, args.user_input)
+                          args.script, args.timeout, args.require_current, args.audio, args.mine, args.user_input,
+                          args.idle_minutes, args.room_wait)
     print(json.dumps(record, indent=1))
     if not record["boot"].get("ok"):
         sys.exit(1)
@@ -1202,6 +1269,9 @@ def wait_answer(folder, pid, command_id, timeout):
                 pass  # being replaced; look again
         time.sleep(0.2)
         checks += 1
+        if checks % 100 == 0:
+            with contextlib.suppress(OSError):
+                (folder / "asked.txt").touch()  # somebody waits for an answer: this player is in use
         if checks % 25 == 0 and not pid_alive(pid, EXE):
             return {"ok": False, "error": "the player exited; see " + str(folder / "player.log")}
     return {"ok": False, "error": "no answer within %ds (the command may still be running)" % timeout, "id": command_id}
@@ -1306,13 +1376,19 @@ def cmd_stop(args):
     names = [p.name for p in RUNS.iterdir() if p.is_dir()] if args.all and RUNS.exists() else [args.name]
     for name in names:
         print(stop_one(name))
+    agentplay_copy.prune()
 
 
 def cmd_list(args):
     build = latest_build()
     print("latest build: " + (build.name if build else "none"))
-    print("sources changed since: " + ("unknown" if not build else str(not build.name.endswith("-" + source_stamp()))))
+    print("sources changed since: " + ("unknown" if not build else str(not same_inputs(build, *scan_sources()))))
     print("editor open: " + str(editor_is_open()))
+    for path, info in agentplay_copy.all_copies():
+        print("light copy %s: by %s, %s ago, of %s, own files: %s" % (path.name, info.get("by"), age_text(info["builtAtEpoch"]), info["base"], agentplay_copy.list_names(info["own"], 5)))
+    card = agentplay_room.graphics()
+    print("room: %d of %d games run%s" % (len(agentplay_room.game_pids()), agentplay_room.max_players(),
+                                          ", graphics memory %.1f of %.1f GB in use" % (card["usedMB"] / 1024, card["totalMB"] / 1024) if card else ""))
     if RUNS.exists():
         for folder in sorted(RUNS.iterdir()):
             pid = instance_pid(folder)
@@ -1426,6 +1502,9 @@ def main():
     p.add_argument("--user-input", action="store_true", help="let the person at this PC play it: real mouse, keyboard and "
                    "gamepad work (default: ignored, and its window never holds the mouse pointer)")
     p.add_argument("--audio", action="store_true", help="play the game's sound (default: muted), only for a test of the sound itself")
+    p.add_argument("--idle-minutes", type=float, help="end the game after this long without a command (agentplay.json idleMinutes, "
+                   "else 30; 0: never)")
+    p.add_argument("--room-wait", type=float, default=90, help="seconds to wait when the PC has no room for one more game")
     p.add_argument("--script", help="JSON file with a list of commands to run after boot")
     p.add_argument("--timeout", type=int, default=180)
     p.set_defaults(func=cmd_start)
@@ -1475,6 +1554,10 @@ def main():
     p.add_argument("--mine", nargs="+", action="extend", metavar="PATH",
                    help="the files or folders you changed: exit 0 when the build holds them as they are now")
     p.set_defaults(func=cmd_info)
+
+    p = sub.add_parser("keeper")  # started by `start`, no command for people: ends forgotten players and removes old light copies
+    p.add_argument("--every", type=float, default=20)
+    p.set_defaults(func=agentplay_room.cmd_keeper)
 
     load_modules(sub)
     load_plugin(sub)
@@ -1527,6 +1610,18 @@ def load_plugin(sub):
     spec.loader.exec_module(module)
     module.register(sub, sys.modules[__name__])
 
+
+class Here:
+    """This module's functions and paths for the files beside it, as they are at the moment of the call."""
+
+    def __getattr__(self, name):
+        try:
+            return globals()[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
+agentplay_copy.ap = agentplay_room.ap = Here()
 
 if __name__ == "__main__":
     main()

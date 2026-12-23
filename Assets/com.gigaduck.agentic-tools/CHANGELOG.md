@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.15.0 - 2026-12-23
+
+- Light copies: `build --mine` with only changed scripts gives that agent an own copy of the newest build in seconds, without Unity, without
+  the build lock and without other agents' unfinished work (`agentplay_copy.py`). `start` finds it by files, name or session. Until now a
+  script-only patch took every saved script of every agent, became the build for everybody, and one unfinished file stopped them all.
+- Code is compiled from the sources the build was made from and post-processed as Unity does it (`Ilpp.cs`), and every build is tested once
+  for giving the same code. Gaps closed in the old patch: post-processing did not run (new Burst jobs were not registered), changed Burst
+  code silently ran as before, a changed `[DefaultExecutionOrder]` had no effect. Changed default values of stored fields, `OnValidate` and
+  other editor hooks, and members a stripped build lacks are now noticed too. All of these lead to a full build with the reason.
+- Fewer needless full builds: a new script type no longer needs one unless a changed scene, prefab or asset uses it, nor does a field
+  in a class Unity never stores.
+- `start` says when the build does not hold the files the agent named (`note`), instead of silently testing the old code.
+- Room on the PC (`agentplay_room.py`): limits for the number of games, graphics memory and disk; a game that falls back to Direct3D 11 on a
+  full card (black pictures) is started again; players without a command for 30 minutes end by themselves.
+- An update of the tool no longer makes every build stale (`BUILD_RECIPE`); builds of 1.14.0 stay valid. Builds of older tools do not keep
+  their sources: the first light copy after the update may need one full build.
+- Full builds start Unity with a third of the PC's threads as workers (`buildWorkers` in `agentplay.json`). With one for every thread, a build
+  that is held to a part of the processor read its stored shader variants a hundred times slower and seemed to compile them all again.
+- New notes of the asset-sources package (`ProjectSettings/AssetSources/`) no longer make a build stale for everybody.
+- The installer's tests write their project file themselves; it was missing in every checkout. Two of them always failed on Windows
+  (the wrong encoding, Windows line endings, two folders that differ only in capitals).
+
 ## 1.14.0 - 2026-12-23
 
 - An agent player's window is an ordinary one again: a click brings it to the front, its title bar moves it, the X ends the
