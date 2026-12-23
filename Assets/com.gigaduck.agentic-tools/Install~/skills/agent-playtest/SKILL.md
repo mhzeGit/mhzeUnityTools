@@ -8,9 +8,9 @@ description: Play-test a chapter, a stretch or the whole game with bots that pla
 ## 0. Recipes: most requests are one or two commands
 
 `python tools/agentplay/agentplay.py ...` Each command starts and stops its own standalone player (no editor claim needed),
-records one video and prints a `VIEW` link. `NAME` is your own player name, `<tool>-<task>` (`claude-doors`). Run `info`
-first: `CURRENT` plays; `STALE` needs a build only when it lists your files, code, a scene, a prefab or a package; only other
-assets (lighting, textures, fonts): test the build as it is and say so.
+records one video and prints a `VIEW` link. `NAME` is your own player name, `<tool>-<task>` (`claude-doors`). Changed
+files yourself: `build --by NAME --mine <your files>` first (it shares the newest build when that holds them). Changed nothing:
+play the newest build and say which one it was.
 
 | The request | Run |
 | --- | --- |
@@ -51,7 +51,7 @@ and only improve it.** Commit the knowledge base with your work so every agent a
 ## 1. Read what is known (always first)
 
 ```
-python tools/agentplay/agentplay.py info                 # build CURRENT? (STALE: build only for your files, code, scenes, prefabs, packages)
+python tools/agentplay/agentplay.py info --mine PATH...  # does the newest build hold your files? (no: build --by me --mine PATH...)
 python tools/agentplay/agentplay.py kb brief --scope S   # mastery per segment, needs-agent list, lessons, the next command
 python tools/agentplay/agentplay.py segments --scope S   # the segments a scope names
 ```
@@ -74,7 +74,7 @@ mastery; read every **NEEDS AGENT** line.
 `kb show SEGMENT` has the diagnosis (what the story waits on, what is near, what was tried and how it scored).
 
 ```
-python tools/agentplay/agentplay.py start NAME --require-current
+python tools/agentplay/agentplay.py start NAME --mine PATH...
 python tools/agentplay/agentplay.py send NAME '{"op":"stage","n":N}'          # or the segment's own setup
 python tools/agentplay/agentplay.py observe NAME                               # story hints, usable objects, text, suggestions
 python tools/agentplay/agentplay.py step NAME '{"op":"interact","target":"X"}' --why "the hint says X" --segment SEG

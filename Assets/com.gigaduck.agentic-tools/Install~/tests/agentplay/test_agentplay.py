@@ -411,6 +411,121 @@ class AgentPlayTests(unittest.TestCase):
             shutil.rmtree(ap.RUNS / player)
         self.assertEqual(left, [names[0], names[3], names[4]])
 
+    def test_07_agents_share_one_build(self):
+        """A build serves every agent whose own files are in it; only a change it does not hold makes a new one."""
+        import contextlib, io
+        tmp = Path(tempfile.mkdtemp(prefix="agentplay-share-"))
+        saved = list(sys.path), {k: v for k, v in sys.modules.items() if k.startswith("agentplay")}
+        try:
+            ap = load_tool(tmp / "Proj")
+            root = ap.ROOT
+            builds, during = [], []
+
+            def put(name, text):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+
+            def fake_unity(timeout):
+                extras, files = ap.scan_sources()
+                for change in during:
+                    change()
+                during.clear()
+                shutil.rmtree(ap.STAGE, ignore_errors=True)
+                ap.STAGE.mkdir(parents=True)
+                (ap.STAGE / ap.EXE).write_text("player")
+                builds.append(1)
+                return "%s" % ap.stamp_of(extras, files), "OK", [], files
+
+            ap.build_once, ap.save_compile_command = fake_unity, lambda stage: None
+            ap.try_patch = lambda *a: (None, "not in this test")
+            ap.git_state = lambda: {}
+            names = iter("20200101-0000%02d" % i for i in range(60))
+            clock = ap.time.strftime
+
+            class Clock:  # a name per build even within one second
+                def __getattr__(self, key):
+                    return (lambda f, *a: next(names) if f == "%Y%m%d-%H%M%S" else clock(f, *a)) if key == "strftime" else getattr(time, key)
+            ap.time = Clock()
+            import argparse
+
+            def build(mine=None, **more):
+                args = argparse.Namespace(**dict(dict(pin=None, mine=mine, force=False, full=False, by="t", timeout=9, retries=0, retry_wait=0), **more))
+                ap.PIN_OVERRIDES.clear()
+                before, out = len(builds), io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    ap.cmd_build(args)
+                self.assertFalse(ap.BUILD_LOCK.exists(), "the lock is always given back")
+                return len(builds) - before, out.getvalue()
+
+            put("Packages/manifest.json", "{}")
+            put("Assets/Mine/a.mat", "1"), put("Assets/Mine/a.mat.meta", "m"), put("Assets/Other/b.mat", "1")
+            self.assertEqual(build()[0], 1, "no build yet")
+            self.assertIn("UP TO DATE", build()[1])
+
+            put("Assets/Other/b.mat", "22")
+            built, text = build(["Assets/Mine"])
+            self.assertEqual(built, 0, "another agent's change is no reason to build")
+            self.assertIn("SHARED", text)
+            self.assertEqual(build(["Assets\\Mine\\a.mat"])[0], 0)
+            self.assertEqual(build(["Assets/Mine/a.mat", "Assets/Other/b.mat"])[0], 1, "one of his files is not in it")
+
+            put("Assets/Mine/a.mat", "333")
+            self.assertEqual(build(["Assets/Mine/a.mat"])[0], 1, "his own change always makes one")
+            put("Assets/Mine/a.mat.meta", "changed")
+            self.assertEqual(build(["Assets/Mine/a.mat"])[0], 1, "import settings are his change too")
+            (root / "Assets/Mine/a.mat").unlink()
+            self.assertEqual(build(["Assets/Mine/a.mat"])[0], 1, "so is a deleted file")
+            self.assertEqual(build(["Assets/Mine/a.mat.meta"], force=True)[0], 1, "--force always builds")
+
+            put("ProjectSettings/EditorBuildSettings.asset", "a scene more")
+            self.assertEqual(build(["Assets/Other"])[0], 1, "a changed scene list needs a build")
+            put("Assets/Mine/c.mat", "1")
+            self.assertEqual(build(["Assets/Other"], pin=["com.x=abc"])[0], 1, "other package pins need their own build")
+            put("Assets/Mine/c.mat", "22")
+            self.assertEqual(build(["Assets/Other"])[0], 1, "and are not served to somebody who did not ask for them")
+            for wrong in (["Assets/Typo.mat"], ["Docs/x.md"]):
+                with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                    build(wrong)
+
+            # No --mine: a build that started after he asked holds what he had saved; an older one may not.
+            put("Assets/Mine/d.mat", "1")
+            lock = ap.acquire_build_lock
+
+            def queue_behind(started):
+                def wait():  # somebody else builds while he waits, and a third agent saves a file during that build
+                    lock()
+                    during.append(lambda: put("Assets/Other/e.mat", str(time.time_ns())))
+                    at = ap.time.time() + started
+                    stamp, summary, _, files = fake_unity(9)
+                    ap.promote(stamp, ap.make_info(stamp, summary, files, None, at, 1, "other", at), files)
+                return wait
+            ap.acquire_build_lock = queue_behind(+1)
+            built, text = build()
+            self.assertEqual(built, 1, "only the other agent's build ran")
+            self.assertIn("Assets/Other/e.mat", text, "he is told what came after")
+            put("Assets/Mine/d.mat", "22")
+            ap.acquire_build_lock = queue_behind(-60)
+            self.assertEqual(build()[0], 2, "a build from before he asked is not trusted")
+
+            ap.acquire_build_lock = lock
+            with self.assertRaises(SystemExit) as stop, contextlib.redirect_stdout(io.StringIO()):
+                put("Assets/Mine/d.mat", "333")
+                ap.cmd_info(argparse.Namespace(files=False, mine=["Assets/Mine/d.mat"]))
+            self.assertEqual(stop.exception.code, 3)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                ap.cmd_info(argparse.Namespace(files=False, mine=["Assets/Mine/c.mat"]))
+            self.assertIn("CURRENT FOR YOUR FILES", out.getvalue())
+            with self.assertRaises(SystemExit) as stop, contextlib.redirect_stderr(io.StringIO()):
+                ap.start_player("x", mine=["Assets/Mine/d.mat"])
+            self.assertEqual(stop.exception.code, 2, "start refuses a build without his files")
+        finally:
+            for name in [m for m in list(sys.modules) if m.startswith("agentplay")]:
+                del sys.modules[name]
+            sys.modules.update(saved[1])
+            sys.path[:] = saved[0]
+            shutil.rmtree(tmp, ignore_errors=True)
+
     # --------------------------------------------------------- with the fake player
     def test_10_explore_learns_and_avoids_the_trap(self):
         learn = self.ap.learn

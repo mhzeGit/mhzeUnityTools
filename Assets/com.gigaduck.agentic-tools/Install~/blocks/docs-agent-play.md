@@ -10,10 +10,10 @@ comes from the Agentic Tools package: `AgentPlayBuild` (builds the player with t
 
 One line of commands is the whole job: each command starts and stops its own standalone player (no editor claim, the editor
 may be open), records one video and ends with a `VIEW` link (the report and video on the dashboard; the phone link when it is
-shared). `NAME` is your own player name, `<tool>-<task>` (`claude-doors`), never another agent's. Run `info` first.
-`CURRENT`: play. `STALE`: build only when a listed file is yours or is code, a scene, a prefab or a package (play may differ);
-when it lists only other assets (lighting, textures, fonts, materials), test the build as it is and say so in the report. A
-full build takes as long as `info` says the last one took; another agent's build in progress: the build command waits for it.
+shared). `NAME` is your own player name, `<tool>-<task>` (`claude-doors`), never another agent's. Changed files
+yourself? Run `build --by NAME --mine <your files>` first: it answers `SHARED` at once when the newest build holds them, and builds
+only when it does not. Other agents' later changes are no reason to build. Changed nothing: play the newest build and say which
+one it was. A full build takes as long as `info` says the last one took; a build in progress: the build command waits for it.
 
 | The request | Run (`python tools/agentplay/agentplay.py ...`) |
 | --- | --- |
@@ -52,11 +52,11 @@ full build takes as long as `info` says the last one took; another agent's build
 ## Use
 
 ```
-python tools/agentplay/agentplay.py info                  # ALWAYS first: age, commit, changes; CURRENT or STALE (exit 0 / 3 / 2 = none)
-python tools/agentplay/agentplay.py build --by me         # only when info says STALE with your files, code, scenes, prefabs or packages; script-only changes patch in seconds
-python tools/agentplay/agentplay.py --bg me-build build --by me   # the same as a job (a full build outlasts a tool call), then:
+python tools/agentplay/agentplay.py info --mine PATH...   # is the newest build good for your files? exit 0 yes / 3 no / 2 = none; without --mine: all changes
+python tools/agentplay/agentplay.py build --by me --mine PATH...  # your changed files or folders: SHARED when they are in the newest build, else builds; script-only changes patch in seconds
+python tools/agentplay/agentplay.py --bg me-build build --by me --mine PATH...   # the same as a job (a full build outlasts a tool call), then:
 python tools/agentplay/agentplay.py wait me-build         # blocks up to 9 min, prints what is new: RUNNING (call again) or ENDED
-python tools/agentplay/agentplay.py start NAME --require-current [--headless] [--scene SCENE] # unique name per agent, never another agent's
+python tools/agentplay/agentplay.py start NAME --mine PATH... [--headless] [--scene SCENE] # unique name per agent, never another agent's
 python tools/agentplay/agentplay.py send NAME '{"op":"status"}'
 python tools/agentplay/agentplay.py shot NAME --as hall --pos=-6,2,-14 --look=-6,1,-8
 python tools/agentplay/agentplay.py sheet NAME               # pack the pictures into labelled contact sheets (needs Pillow)
@@ -274,7 +274,14 @@ works on uncommitted work, because it compares file maps, not Git commits. The G
 ## How the build works
 
 `build` mirrors `Assets`, `Packages` and `ProjectSettings` to `..\<project>_AgentBuild` (a private copy with its own Library, opened only
-in batch mode), so the editor may stay open. Only one build runs at a time; others wait. It retries compile errors from another agent's edit
+in batch mode), so the editor may stay open. Only one build runs at a time; others wait, then share it when it serves them:
+
+- `build --mine PATH...` (the files or folders you changed): `SHARED` when the newest build holds them exactly as they are now, asked
+  before queueing and again when the running build ends. A folder counts as a whole, so name files where other agents work in it too.
+- `build` without `--mine`: `SHARED` when a build that started after you asked is ready (all you had saved is in it).
+- It still builds when the project settings (the scene list), the build tool or the `--pin` differ, and with `--force` or `--full`.
+
+`info --mine` asks the same without building, and `start --mine` refuses a build without your files. It retries compile errors from another agent's edit
 in progress and licensing timeouts. The first build seeds the copy's Library from the project's (once) and compiles every shader; later
 builds only re-import what changed.
 
@@ -326,7 +333,7 @@ was stripped (no nearest-variant fallback), so the extra stripping earlier versi
 
 ## Limits
 
-- A player only contains what was built: `info` must show your files inside the build (not in its STALE list), or you are testing old code.
+- A player only contains what was built: `info --mine <your files>` must say `CURRENT FOR YOUR FILES`, or you are testing old code.
 - Compile new scripts offline before they enter the shared tree: one broken file stops the shared editor for everybody.
 - Editor-only test tools (validators that need Play Mode, authoring in Play Mode) need the editor: run them under the rule 1 claim
   or list them as **Not run**.

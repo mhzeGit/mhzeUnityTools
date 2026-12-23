@@ -7,8 +7,8 @@ own save file. See Docs/AGENT_PLAY.md. Standard library only. Installed from the
 Project settings: tools/agentplay/agentplay.json; project commands: tools/agentplay/agentplay_project.py.
 
   agentplay.py info [--files]                  newest build: age, commit, changes; exit 0 current, 3 stale, 2 none
-  agentplay.py build [--force|--full] [--by NAME]  build the player if the sources changed (editor may stay open);
-                                               script-only changes are patched in seconds without Unity
+  agentplay.py build --by NAME --mine PATH...  build the player if YOUR files are not in the newest build (editor may
+                                               stay open); script-only changes are patched in seconds without Unity
   agentplay.py start NAME [--headless] ...     start a player called NAME
   agentplay.py send NAME '{"op":"status"}'     send one command and print the answer
   agentplay.py shot NAME --pos 1,2,3 --look 4,5,6 [--as hall]
@@ -268,7 +268,7 @@ def one_line(info):
         info.get("builtBy") or "unknown", git.get("commit"), git.get("branch"), git.get("uncommittedPaths", 0), previous)
 
 
-def make_info(stamp, summary, files, previous_build, began, attempts, built_by):
+def make_info(stamp, summary, files, previous_build, began, attempts, built_by, inputs_at=0):
     old = read_manifest(previous_build) if previous_build is not None else None
     since = None
     if old is not None:
@@ -277,7 +277,7 @@ def make_info(stamp, summary, files, previous_build, began, attempts, built_by):
                      filesTruncated=since["total"] > LISTED_FILES)
     now = time.time()
     return {"stamp": stamp, "builtAt": time.strftime("%Y-%m-%d %H:%M:%S"), "builtAtEpoch": int(now),
-            "durationSeconds": int(now - began), "attempts": attempts, "builtBy": built_by, "unity": summary,
+            "durationSeconds": int(now - began), "inputsAtEpoch": inputs_at, "attempts": attempts, "builtBy": built_by, "unity": summary,
             "git": git_state(), "fileCount": len(files), "sinceBuild": since}
 
 
@@ -683,7 +683,7 @@ def replace_file(path, data):
     path.write_bytes(data)
 
 
-def try_patch(base, files, stamp, by, began):
+def try_patch(base, files, stamp, by, began, inputs_at=0):
     """Make a new build from `base` by swapping in a recompiled Assembly-CSharp. Returns (name, None) or (None, reason)."""
     old = read_manifest(base)
     if old is None:
@@ -723,26 +723,105 @@ def try_patch(base, files, stamp, by, began):
         save_compile_command(STAGE)
     summary = "patched %s.dll onto %s (%s; no Unity)" % (PLAYER_ASSEMBLY, base.name, change["text"])
     (STAGE / "build-result.txt").write_text(summary, encoding="utf-8")
-    info = make_info(stamp, summary, files, base, began, 1, by)
+    info = make_info(stamp, summary, files, base, began, 1, by, inputs_at)
     info["patchedFrom"] = base.name
     name, info = promote(stamp, info, files)
     return name, None
 
 
+# ------------------------------------------------------------------ sharing one build
+# Agents share the working tree, so some file has nearly always changed since the newest build. That alone is no reason to
+# build again: a build serves everybody whose own files are in it.
+
+def own_paths(paths):
+    """--mine paths as build input names ("Assets/x.cs", "Assets/Folder"); paths that never go into a build are named and dropped."""
+    names, outside = [], []
+    for path in paths or []:
+        full = Path(os.path.abspath(ROOT / path))
+        try:
+            name = full.relative_to(ROOT).as_posix()
+        except ValueError:
+            name = str(path)
+        (names if name.split("/")[0] in INPUT_FOLDERS else outside).append(name)
+    if outside:
+        print("not part of a build, ignored: " + ", ".join(outside), flush=True)
+    if outside and not names:
+        fail("none of the --mine paths goes into a build (%s), so they need no build" % ", ".join(INPUT_FOLDERS), 2)
+    return names
+
+
+def files_at(files, name):
+    """The entries of a file map that a --mine path covers: the file and its .meta, or everything in the folder."""
+    return {key: value for key, value in files.items() if key in (name, name + ".meta") or key.startswith(name + "/")}
+
+
+def missing_from(old, files, names):
+    """Which --mine paths a build's file map (`old`) does not hold exactly as they are now. A deleted file counts too."""
+    unknown = [n for n in names if not files_at(files, n) and not files_at(old, n)]
+    if unknown:
+        fail("no such file or folder, now or in the newest build: " + ", ".join(unknown), 2)
+    return [n for n in names if files_at(files, n) != files_at(old, n)]
+
+
+def share_problem(build, extras, files, names, asked=0, pins=None):
+    """Why the caller cannot use `build` as it is, or None when it can: it holds all of his files (`names`), or, when he
+    named none, it was started after he asked (`asked`), so everything he had saved is in it. `pins`: the --pin he wants."""
+    info, old = read_info(build), read_manifest(build)
+    if info is None or old is None:
+        return "it has no record of its files"
+    if pins is not None and (info.get("pinOverrides") or {}) != pins:
+        return "it was made with other package pins (--pin)"
+    if not build.name.endswith("-" + stamp_of(extras, old)):
+        return "the build tool, its options or a local package changed"
+    if files_at(old, "ProjectSettings") != files_at(files, "ProjectSettings"):
+        return "the project settings (such as the scene list) changed"
+    if names:
+        missing = missing_from(old, files, names)
+        return "not in it as they are now: " + ", ".join(missing) if missing else None
+    return None if asked and info.get("inputsAtEpoch", 0) >= asked else "it was started before you asked"
+
+
+def print_shared(build, files, names):
+    print("SHARED %s: %s. Start your own player from it (start NAME%s), do not build again." % (
+        build.name, "it holds your files as they are now" if names else "it was started after you asked",
+        " --mine ..." if names else ""))
+    print(one_line(read_info(build)))
+    change = change_summary(read_manifest(build), files)
+    if change["total"]:
+        print("Changed since and not in it: %s" % change["text"])
+        for line in [] if names else change["files"][:10]:
+            print("  " + line)
+        if not names:
+            print("Is one of these yours? Then: build --mine <your files>")
+
+
 def cmd_build(args):
+    asked = time.time()
     PIN_OVERRIDES.update(resolve_pins(args.pin))
+    mine = own_paths(args.mine)
+    share = not args.force and not args.full
+    if mine and share and latest_build() is not None:  # his files may be in it already: then he need not even queue
+        build = latest_build()
+        extras, files = scan_sources()
+        if share_problem(build, extras, files, mine, pins=PIN_OVERRIDES) is None:
+            print_shared(build, files, mine)
+            return
     acquire_build_lock()
     try:
         current = latest_build()
+        inputs_at = time.time()  # everything saved before this moment is in the scan, so in the build made from it
         extras, files = scan_sources()
         stamp = stamp_of(extras, files)
         if current is not None and current.name.endswith("-" + stamp) and not args.force:
             recorded = read_info(current)
             print("UP TO DATE " + (one_line(recorded) if recorded else current.name))
             return
+        if current is not None and share and share_problem(current, extras, files, mine, asked, PIN_OVERRIDES) is None:
+            print_shared(current, files, mine)
+            return
         began = time.time()
         if current is not None and not args.full and not args.force:
-            name, reason = try_patch(current, files, stamp, args.by, began)
+            name, reason = try_patch(current, files, stamp, args.by, began, inputs_at)
             if name is not None:
                 print("PATCHED %s in %.1fs (code-only change: swapped Assembly-CSharp.dll, no Unity started)" % (name, time.time() - began))
                 return
@@ -752,6 +831,7 @@ def cmd_build(args):
         attempt = 0
         while True:
             attempt += 1
+            inputs_at = time.time()
             stamp, summary, errors, files = build_once(args.timeout)
             if stamp is not None:
                 break
@@ -764,7 +844,7 @@ def cmd_build(args):
                   % (attempt, args.retries + 1, args.retry_wait, errors[0][:300]), flush=True)
             time.sleep(args.retry_wait)
         save_compile_command(STAGE)
-        made = make_info(stamp, summary, files, current, began, attempt, args.by)
+        made = make_info(stamp, summary, files, current, began, attempt, args.by, inputs_at)
         if PIN_OVERRIDES:
             made["pinOverrides"] = dict(PIN_OVERRIDES)  # not what the working tree pins: say so wherever the build is read
         name, info = promote(stamp, made, files)
@@ -790,6 +870,13 @@ def cmd_info(args):
             print("NOTE: built with " + ", ".join("%s at %s" % kv for kv in overrides.items()) + " instead of the working tree's "
                   "pin (build --pin): changes in those packages are not in this build")
         return
+    mine = own_paths(args.mine)
+    if mine:
+        problem = share_problem(build, extras, files, mine)
+        if problem is None:
+            print("STATUS: CURRENT FOR YOUR FILES - it holds them as they are now; start your own player from it, do not rebuild")
+            return
+        print("NOT FOR YOUR FILES: " + problem)
     old = read_manifest(build)
     if old is None:
         print("STATUS: STALE - sources changed since this build (it has no file map to list them): agentplay.py build")
@@ -1010,14 +1097,19 @@ def check_silent(proc):
 
 
 def start_player(name, scene="", headless=False, window=True, res="640x360", fps=0, scale=1.0, script=None,
-                 timeout=180, require_current=False, audio=False):
+                 timeout=180, require_current=False, audio=False, mine=None):
     """Starts player NAME from the newest build and waits for its boot answer. Returns the start record (dict)."""
     build = latest_build()
     if build is None:
         fail("no build yet: run agentplay.py build", 2)
-    current = build.name.endswith("-" + source_stamp())
+    names = own_paths(mine)
+    extras, files = scan_sources()
+    current = build.name.endswith("-" + stamp_of(extras, files))
     if require_current and not current:
         fail(f"build {build.name} is stale: run agentplay.py build", 2)
+    problem = share_problem(build, extras, files, names) if names and not current else None
+    if problem:
+        fail("build %s cannot test your files (%s): run agentplay.py build --mine <your files>" % (build.name, problem), 2)
     folder = run_dir(name)
     pid = instance_pid(folder)
     if pid and pid_alive(pid, EXE):
@@ -1090,7 +1182,7 @@ def cmd_sound(args):
 
 def cmd_start(args):
     record = start_player(args.name, args.scene, args.headless, not args.batchmode, args.res, args.fps, args.scale,
-                          args.script, args.timeout, args.require_current, args.audio)
+                          args.script, args.timeout, args.require_current, args.audio, args.mine)
     print(json.dumps(record, indent=1))
     if not record["boot"].get("ok"):
         sys.exit(1)
@@ -1296,6 +1388,9 @@ def main():
     p.add_argument("--force", action="store_true", help="full rebuild even when the build is current")
     p.add_argument("--full", action="store_true", help="never patch: always run the full Unity build")
     p.add_argument("--by", help="who asked for the build, kept in the build record (your agent name)")
+    p.add_argument("--mine", nargs="+", action="extend", metavar="PATH",
+                   help="the files or folders you changed: when the newest build holds them as they are now, use it and do "
+                        "not build, whatever other agents changed since")
     p.add_argument("--timeout", type=int, default=3600)
     p.add_argument("--retries", type=int, default=5, help="retries after compile errors (another agent's edit in progress)")
     p.add_argument("--retry-wait", type=int, default=120)
@@ -1314,6 +1409,9 @@ def main():
     p = sub.add_parser("start")
     p.add_argument("name")
     p.add_argument("--require-current", action="store_true", help="refuse a build made from different inputs")
+    p.add_argument("--mine", nargs="+", action="extend", metavar="PATH",
+                   help="refuse a build that does not hold these files or folders of yours as they are now; other agents' "
+                        "later changes do not matter (use it instead of --require-current)")
     p.add_argument("--scene", default=CONFIG.get("defaultScene", ""),
                    help="build scene to load at boot (default: agentplay.json defaultScene, else the first build scene), or 'none'")
     p.add_argument("--headless", action="store_true", help="no GPU: lightest, for logic checks, cannot take pictures")
@@ -1370,6 +1468,8 @@ def main():
 
     p = sub.add_parser("info", help="when the newest build was made, from which commit, what changed, and whether it is current")
     p.add_argument("--files", action="store_true", help="list every changed file, not the first 25")
+    p.add_argument("--mine", nargs="+", action="extend", metavar="PATH",
+                   help="the files or folders you changed: exit 0 when the build holds them as they are now")
     p.set_defaults(func=cmd_info)
 
     load_modules(sub)

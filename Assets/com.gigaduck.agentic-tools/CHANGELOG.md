@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.12.0 - 2026-12-23
+
+- Agents share one build. `agentplay.py build --mine PATH...` (the files or folders you changed) answers `SHARED` when the
+  newest build holds them as they are now, before queueing and again after a wait, whatever other agents changed since.
+  `build` without `--mine` shares a build that started after it was asked for. Until now a waiting agent built again for any
+  change by anybody, so agents working in parallel queued for full builds nobody needed.
+- It still builds when the project settings (the scene list), the build tool or the `--pin` differ, and with `--force`/`--full`.
+- `info --mine` tells whether the newest build holds your files; `start --mine` refuses one that does not.
+
 ## 1.11.0 - 2026-12-23
 
 - Agent test runs are silent whatever the game does with its sound. The listener-filter silencer let through a source with

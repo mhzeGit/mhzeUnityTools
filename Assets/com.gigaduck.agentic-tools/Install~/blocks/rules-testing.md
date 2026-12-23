@@ -82,10 +82,10 @@ with `attention {focus: ...}` at what your check is about; turn it off only for 
 1. Run `python tools/agentplay/agentplay.py info` first (or read `Builds/AgentPlay/latest.json`, which needs no scan). It prints when
    the newest build was made and how long it took, its Git commit, the uncommitted paths and what changed against the previous
    build, then `CURRENT` (it matches the working tree) or `STALE` with the exact files that changed since it was built.
-2. `CURRENT`: do not build; start your player. `STALE` and a listed file is yours, or something you test depends on it:
-   `build --by <your name>` (other agents queue on the build lock, then find the build done). `STALE`, but none of the listed
-   files affects your check and none of yours is listed (so all of yours are inside the build): start it without
-   `--require-current` and say so in your report. Never `build --force` or `--full` "to be sure".
+2. Build with `build --by <your name> --mine <every file or folder you changed>`. It answers `SHARED` when the newest build holds
+   them as they are now, even while other agents keep changing theirs, and builds only when it does not: share one build, each with
+   an own player (`start NAME --mine <the same>`). What you test depends on another agent's file: name that file too. You changed
+   nothing: start the newest build. Never `build --force` or `--full` "to be sure".
    - `build` **patches** by itself when every change since the newest build is a script under `Assets/`: it recompiles only
      `Assembly-CSharp` (no Unity starts) and swaps that DLL into a hardlinked copy of the build, in seconds instead of minutes.
      Any other change (scene, prefab, asset, package, settings, `.asmdef`), a changed serialized field, or a new or removed
