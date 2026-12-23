@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -247,6 +248,132 @@ class Code(Project):
         differs = run("same", old, new)
         self.assertEqual(differs.returncode, 1)
         self.assertTrue(differs.stdout.startswith("DIFFERENT"))
+
+
+@needs_dotnet
+class Fit(Code):
+    """agentplay_fit.py: a DLL of one's own in a copy of a build whose data was written with older code."""
+    test_every_rule = test_start_methods_and_same = None
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.home = cls.ap.HOME
+        cls.engine = cls.compile(cls(), ENGINE, cls.tmp / "UnityEngine.dll")
+        cls.build = cls.home / "20260101-000000-aaaaaaaaaaaa"
+        managed = cls.build / "AgentPlay_Data" / "Managed"
+        managed.mkdir(parents=True)
+        for name in ("globalgamemanagers", "resources.assets"):
+            (cls.build / "AgentPlay_Data" / name).write_text("data of " + name)
+        (cls.build / "AgentPlay_Data" / "RuntimeInitializeOnLoads.json").write_text('{"root":[{"assemblyName":"Other","nameSpace":"","className":"X","methodName":"Y","loadTypes":0,"isUnityClass":true}]}')
+        (cls.build / cls.ap.EXE).write_text("exe")
+        (cls.build / "build-info.json").write_text("{}")
+        shutil.copy(cls.engine, managed)
+        cls.dll(cls(), "old", GAME, managed)
+
+    def runTest(self):
+        pass
+
+    def dll(self, name, text, folder=None):
+        folder = folder or self.tmp / ("dll-" + name)
+        folder.mkdir(exist_ok=True)
+        return self.compile(text, folder / "Assembly-CSharp.dll", self.engine)
+
+    def private(self, name):
+        self.ap.link_tree(self.build, self.home / name)
+        return self.home / name
+
+    def fit(self, *args):
+        proc = subprocess.run([sys.executable, "-B", str(self.root / "tools" / "agentplay" / "agentplay_fit.py"), *map(str, args)], capture_output=True, text=True, timeout=120)
+        return proc.returncode, proc.stdout + proc.stderr
+
+    def test_a_dll_with_other_stored_fields(self):
+        changes = [(what, before, after) for what, before, after, found in CASES if "layout" in found]
+        self.assertGreater(len(changes), 8)
+        impossible = ("the size of a stored enum", "the base class of a script")
+        self.fit(self.build)  # compiles the tools once
+        original = self.ap.agentplay_fit.digest(self.ap.agentplay_fit.code_of(self.build))
+
+        def one(n):
+            what, before, after = changes[n]
+            text = re.sub(r"\b%s\b" % before[1:], after, GAME) if before.startswith("*") else GAME.replace(before, after)
+            new, folder = self.dll("case%d" % n, text), self.private("_private_%d" % n)
+            return what, folder, new, self.fit(folder, new), self.fit(folder, new, "--make"), self.fit(folder)
+        with ThreadPoolExecutor(4) as pool:
+            for what, folder, new, (asked, said), (made, answer), (now, after) in pool.map(one, range(len(changes))):
+                with self.subTest(what):
+                    if what == "a field that asks for its old data":
+                        self.assertEqual((asked, made, now), (0, 0, 0), "the data itself is the same: " + said + answer)
+                        continue
+                    self.assertEqual(asked, 3, said)
+                    self.assertIn("DOES NOT FIT", said)
+                    if what in impossible:
+                        self.assertEqual(made, 3, answer)
+                        self.assertIn("CANNOT BE MADE TO FIT", answer)
+                        self.assertEqual(self.ap.agentplay_fit.digest(self.ap.agentplay_fit.code_of(folder)), original, "nothing was put in")
+                        continue
+                    self.assertEqual((made, now), (0, 0), answer + after)
+                    self.assertIn("TEST VERSION", answer)
+                    fit = self.ap.agentplay_fit
+                    old, mine = fit.stored(fit.code_of(self.build), fit.code_of(folder))
+                    for name, fields in old.items():
+                        self.assertEqual(fit.bytes_of(fields), fit.bytes_of(mine.get(name, fields)), name)
+                    self.assertIsNone(fit.problem(folder))
+        self.assertEqual(self.ap.agentplay_fit.digest(self.ap.agentplay_fit.code_of(self.build)), original, "the build itself never changes")
+
+    def test_start_refuses_what_would_crash(self):
+        fit, folder = self.ap.agentplay_fit, self.private("_private_start")
+        self.assertIsNone(fit.problem(folder))
+        steps = self.dll("steps", GAME.replace("private float speed = 1f;", "private float speed = 1f; [SerializeField] private int steps;").replace('Debug.Log("boot");', 'Debug.Log("boot2");'))
+        self.ap.replace_file(fit.code_of(folder), steps.read_bytes())  # by hand, as agents do it
+        for how in ({"folder_of_build": str(folder)}, {}):
+            said = io.StringIO()
+            with mock.patch.object(self.ap, "latest_build", lambda: folder), self.assertRaises(SystemExit), contextlib.redirect_stderr(said):
+                self.ap.start_player("me-1", **how)
+            self.assertIn("Door (new: steps)", said.getvalue())
+            self.assertIn("--make", said.getvalue())
+        self.assertFalse((self.ap.RUNS / "me-1").exists(), "no player was started")
+        self.assertEqual(self.fit(folder, steps, "--make")[0], 0)
+        self.assertIsNone(fit.problem(folder))
+        starts = json.loads((folder / "AgentPlay_Data" / "RuntimeInitializeOnLoads.json").read_text())["root"]
+        self.assertEqual([e["className"] for e in starts], ["X", "Boot"], "the methods Unity calls at the start belong to the new DLL")
+        self.assertEqual(self.fit(self.build, steps, "--make")[0], 2, "never into a shared build")
+
+    def test_a_copy_outlives_its_build(self):
+        fit, folder = self.ap.agentplay_fit, self.private("_private_old")
+        fit.remember(self.build)
+        hidden = self.home / "gone"
+        os.rename(self.build, hidden)
+        try:
+            self.assertEqual(fit.digest(fit.original(folder)), fit.digest(fit.code_of(hidden)), "its first code was kept")
+        finally:
+            os.rename(hidden, self.build)
+        lonely = self.home / "_private_lonely"
+        shutil.copytree(self.build, lonely)
+        (lonely / "AgentPlay_Data" / "resources.assets").write_text("other data")
+        os.utime(lonely / "AgentPlay_Data" / "resources.assets", (1e9, 1e9))
+        os.utime(lonely / "AgentPlay_Data" / "globalgamemanagers", (1e9, 1e9))
+        code, said = self.fit(lonely)
+        self.assertEqual(code, 2, said)
+        self.assertIn("CANNOT TELL", said)
+        self.assertIsNone(fit.problem(lonely), "unknown is no reason to refuse")
+
+    def test_a_crash_is_one_line(self):
+        fit, run = self.ap.agentplay_fit, self.tmp / "run"
+        run.mkdir()
+        self.assertIsNone(fit.crash_line(run))
+        for log, word in (("all fine\n", None), ("The file 'C:/x/AgentPlay_Data/level10' is corrupted! Remove it\n[Position out of bounds!]\nCrash!!!\n", "does not fit its data, noticed in level10"),
+                          ("Could not allocate memory\nCrash!!!\n0x1 (UnityEngine) ExecuteV2ReadStream (byte*)\n", "does not fit its data"), ("Crash!!!\n0x1 (UnityPlayer) UnityMain\n", "the player crashed; its log")):
+            (run / "player.log").write_text(log)
+            line = fit.crash_line(run)
+            self.assertIn(word, line) if word else self.assertIsNone(line)
+
+    def test_agents_own_scripts_still_find_what_they_use(self):
+        self.put("Assets/Scripts/A.cs", "class A {}")
+        self.put("Assets/Editor/B.cs", "class B {}")
+        self.assertEqual(self.ap.player_sources(), ["Assets/Scripts/A.cs"])
+        for name in ("compile_patch", "link_tree", "replace_file", "dllcheck_tool", "run_quiet", "dotnet_exe"):
+            self.assertTrue(callable(getattr(self.ap, name)))
 
 
 # ------------------------------------------------------------------ which files may go into a light copy

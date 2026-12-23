@@ -45,7 +45,8 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-import agentplay_copy  # these three lie beside this file
+import agentplay_copy  # these four lie beside this file
+import agentplay_fit
 import agentplay_room
 import agentplay_sound
 
@@ -562,17 +563,13 @@ def cs_source(name):
 def cs_tool(name, libraries=()):
     """Compile tools/agentplay/NAME.cs once (and again when it changes) with Unity's bundled .NET (8 or later)."""
     source = cs_source(name)
-    out = TOOLS / (name + ".dll")
     digest = hashlib.sha256(source.read_bytes() + "".join(str(l) for l in libraries).encode() + b"rollForward=Major").hexdigest()[:12]
-    marker = TOOLS / (name + ".stamp")
-
-    def ready():
-        return out.exists() and marker.exists() and marker.read_text() == digest
-
-    if ready():
+    out = TOOLS / ("%s-%s.dll" % (name, digest))  # each version its own file: another agent may just be running the last one
+    config = out.with_suffix(".runtimeconfig.json")  # written last: with it the tool is complete
+    if config.exists():
         return out
     with agentplay_room.locked(TOOLS / "compile.lock"):  # several agents may need it for the first time at the same moment
-        if ready():
+        if config.exists():
             return out
         packs = list((dotnet_exe().parent / "packs" / "Microsoft.NETCore.App.Ref").glob("*/ref/net*"))
         if not packs:
@@ -583,10 +580,9 @@ def cs_tool(name, libraries=()):
                           "/nullable:disable", "/out:" + str(out), *("/r:" + str(r) for r in refs), str(source)])
         if proc.returncode != 0:
             fail("%s did not compile:\n%s" % (name, proc.stdout[-2000:]))
-        (TOOLS / (name + ".runtimeconfig.json")).write_text(json.dumps(
+        write_text_atomic(config, json.dumps(
             {"runtimeOptions": {"tfm": pack.name, "rollForward": "Major",
-                                "framework": {"name": "Microsoft.NETCore.App", "version": version}}}), encoding="utf-8")
-        marker.write_text(digest)
+                                "framework": {"name": "Microsoft.NETCore.App", "version": version}}}))
         return out
 
 
@@ -632,6 +628,71 @@ def patch_reason(change):
         if not (name.startswith("Assets/") and (name.endswith(".cs") or name.endswith(".cs.meta"))):
             return "%s is not a script" % name
     return None
+
+
+# Agents who make a private copy of a build by hand use these two; light copies have their own, stricter way (agentplay_copy.py).
+
+def player_sources():
+    """Assets/ scripts that Unity compiles into Assembly-CSharp: not under an Editor folder, not in a folder
+    with its own .asmdef/.asmref, not in Plugins/Standard Assets (firstpass). Matches Unity's list (checked 2026-11-08)."""
+    owned, sources = [], []
+    for folder, dirs, names in os.walk(ROOT / "Assets"):
+        if any(n.endswith((".asmdef", ".asmref")) for n in names):
+            owned.append(Path(folder))
+    owned_set = {p.as_posix() for p in owned}
+    for folder, dirs, names in os.walk(ROOT / "Assets"):
+        rel = Path(folder).relative_to(ROOT)
+        parts = rel.parts
+        if any(p.lower() == "editor" for p in parts) or (len(parts) > 1 and parts[1] in ("Plugins", "Standard Assets", "Pro Standard Assets")):
+            dirs[:] = []
+            continue
+        if Path(folder).as_posix() in owned_set:
+            dirs[:] = []
+            continue
+        sources += [(rel / n).as_posix() for n in names if n.endswith(".cs")]
+    return sorted(sources)
+
+
+def compile_patch(base, out_dir):
+    """Recompile Assembly-CSharp from the working tree, referencing the base build's own DLLs. Returns (dll, errors)."""
+    command = base / COMPILE_DIR
+    rsp = command / (PLAYER_ASSEMBLY + ".rsp")
+    if not is_agent_rsp(rsp):
+        dag = player_dag()
+        if dag is None:
+            return None, ["no player compile command saved; a full build records one"]
+        command, rsp = dag, dag / (PLAYER_ASSEMBLY + ".rsp")
+    managed = base / "AgentPlay_Data" / "Managed"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dll = out_dir / (PLAYER_ASSEMBLY + ".dll")
+    lines = []
+    for line in rsp.read_text(encoding="utf-8").splitlines():
+        if not line or line.endswith('.cs"') or line.startswith(("-out:", "-refout:")):
+            continue
+        match = re.match(r'^(-r:|-analyzer:|/additionalfile:)"(.*)"$', line)
+        if match:
+            flag, path = match.groups()
+            if flag == "-r:" and "/Bee/artifacts/" in path:
+                path = str(managed / (Path(path).name[:-len(".ref.dll")] + ".dll"))  # the build's own copy
+                if not Path(path).exists():
+                    return None, ["the build has no %s" % Path(path).name]
+            elif flag == "/additionalfile:":
+                path = str(command / Path(path).name)
+            elif not Path(path).is_absolute():
+                path = str(CLONE / path)
+            line = '%s"%s"' % (flag, path)
+        lines.append(line)
+    lines.append('-out:"%s"' % dll)
+    lines += ['"%s"' % s for s in player_sources()]
+    patch_rsp = out_dir / "patch.rsp"
+    patch_rsp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    extra = [command / (PLAYER_ASSEMBLY + ".rsp2")]
+    proc = run_quiet([dotnet_exe(), "exec", csc_dll(), "/nostdlib", "/noconfig", "/shared", "@" + str(patch_rsp),
+                      *("@" + str(p) for p in extra if p.exists())], cwd=ROOT)
+    if proc.returncode != 0 or not dll.exists():
+        errors = [l.strip() for l in proc.stdout.splitlines() if "error CS" in l]
+        return None, (errors or [proc.stdout[-1500:]])[:12]
+    return dll, []
 
 
 def link_tree(source, target):
@@ -687,6 +748,7 @@ def try_patch(base, files, stamp, by, began, inputs_at=0):
     info = make_info(stamp, summary, files, base, began, 1, by, inputs_at)
     info["patchedFrom"] = base.name
     name, info = promote(stamp, info, files)
+    agentplay_fit.remember(HOME / name)
     with contextlib.suppress(agentplay_copy.Refused):
         agentplay_copy.save_sources(HOME / name, files)  # now, while the working tree still holds them
     return name, None
@@ -868,6 +930,7 @@ def cmd_build(args):
         if PIN_OVERRIDES:
             made["pinOverrides"] = dict(PIN_OVERRIDES)  # not what the working tree pins: say so wherever the build is read
         name, info = promote(stamp, made, files)
+        agentplay_fit.remember(HOME / name)
         with contextlib.suppress(agentplay_copy.Refused):
             agentplay_copy.save_sources(HOME / name, files)  # what light copies of this build are compiled from
         print("BUILT %s in %.0fs, %d attempt(s) (%s)" % (name, time.time() - began, attempt, summary))
@@ -1136,24 +1199,43 @@ def graphics_refused(folder, boot):
     return False
 
 
+@contextlib.contextmanager
+def no_error_windows():
+    """A program started in here shows no window of Windows' own when it crashes: it inherits this setting."""
+    if os.name != "nt":
+        yield
+        return
+    kernel32 = ctypes.WinDLL("kernel32")
+    before = kernel32.SetErrorMode(0x8003)  # SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX
+    kernel32.SetErrorMode(0x8003 | before)
+    try:
+        yield
+    finally:
+        kernel32.SetErrorMode(before)
+
+
 def start_player(name, scene="", headless=False, window=True, res="640x360", fps=0, scale=1.0, script=None,
-                 timeout=180, require_current=False, audio=False, mine=None, user_input=False, idle_minutes=None, room_wait=90):
+                 timeout=180, require_current=False, audio=False, mine=None, user_input=False, idle_minutes=None, room_wait=90, folder_of_build=None):
     """Starts player NAME and waits for its boot answer. Returns the start record (dict). It starts from the newest shared build, or from
-    the light copy `build --mine` made for the same agent."""
-    build = latest_build()
-    if build is None:
-        fail("no build yet: run agentplay.py build", 2)
+    the light copy `build --mine` made for the same agent, or from any player folder (`folder_of_build`)."""
+    build = Path(folder_of_build).resolve() if folder_of_build else latest_build()
+    if build is None or not (build / EXE).exists():
+        fail("no build yet: run agentplay.py build" if not folder_of_build else "no player in %s" % build, 2)
+    private = not LATEST.exists() or build.name != LATEST.read_text(encoding="utf-8").strip()  # a folder of the agent's own, not the shared build
     names = own_paths(mine)
     extras, files = scan_sources()
     current = same_inputs(build, extras, files)
     copy = note = None
-    if not current:
+    if not current and not private:
         build, copy, note = agentplay_copy.choose(name, names, files, build, lambda n: share_problem(build, extras, files, n) is None)
     if require_current and not current:
         fail(f"build {build.name} is stale: run agentplay.py build" + (" (a light copy never matches the whole tree: use --mine <your files> instead)" if copy else ""), 2)
     problem = share_problem(build, extras, files, names) if names and not current and copy is None else None
     if problem:
         fail("build %s cannot test your files (%s): run agentplay.py build --mine <your files>" % (build.name, problem), 2)
+    misfit = agentplay_fit.problem(build)
+    if misfit:
+        fail(misfit, 2)
     folder = run_dir(name)
     pid = instance_pid(folder)
     if pid and pid_alive(pid, EXE):
@@ -1167,7 +1249,8 @@ def start_player(name, scene="", headless=False, window=True, res="640x360", fps
     cmd = [str(build / EXE), "-agent", name, "-agent-out", str(folder),
            "-agent-fps", str(fps), "-agent-scale", str(scale),
            "-logFile", str(folder / "player.log"),
-           "-screen-fullscreen", "0", "-screen-width", width, "-screen-height", height]
+           "-screen-fullscreen", "0", "-screen-width", width, "-screen-height", height,
+           "-silent-crashes"]  # no crash window on the screen of the person at the PC: the answer below says it in one line
     # A real window by default: the game draws to a real screen exactly as for a player (overlay UI, the presented frame,
     # its frame pacing). Batch mode draws no screen at all, so overlay UI never appears in pictures or videos.
     if headless or not window:
@@ -1189,8 +1272,9 @@ def start_player(name, scene="", headless=False, window=True, res="640x360", fps
         cmd += ["-agent-script", str(Path(script).resolve())]
     for attempt in range(3):
         with agentplay_room.for_one_game(headless, room_wait) as place:
-            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, startupinfo=startupinfo,
-                                    creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+            with no_error_windows():
+                proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, startupinfo=startupinfo,
+                                        creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
             agentplay_room.started(place, proc.pid)
             (folder / "pid.txt").write_text(str(proc.pid))
             (folder / "build.txt").write_text(build.name)
@@ -1251,7 +1335,7 @@ def cmd_sound(args):
 def cmd_start(args):
     record = start_player(args.name, args.scene, args.headless, not args.batchmode, args.res, args.fps, args.scale,
                           args.script, args.timeout, args.require_current, args.audio, args.mine, args.user_input,
-                          args.idle_minutes, args.room_wait)
+                          args.idle_minutes, args.room_wait, args.folder)
     print(json.dumps(record, indent=1))
     if not record["boot"].get("ok"):
         sys.exit(1)
@@ -1273,7 +1357,7 @@ def wait_answer(folder, pid, command_id, timeout):
             with contextlib.suppress(OSError):
                 (folder / "asked.txt").touch()  # somebody waits for an answer: this player is in use
         if checks % 25 == 0 and not pid_alive(pid, EXE):
-            return {"ok": False, "error": "the player exited; see " + str(folder / "player.log")}
+            return {"ok": False, "error": agentplay_fit.crash_line(folder) or "the player exited; see " + str(folder / "player.log")}
     return {"ok": False, "error": "no answer within %ds (the command may still be running)" % timeout, "id": command_id}
 
 
@@ -1502,6 +1586,8 @@ def main():
     p.add_argument("--user-input", action="store_true", help="let the person at this PC play it: real mouse, keyboard and "
                    "gamepad work (default: ignored, and its window never holds the mouse pointer)")
     p.add_argument("--audio", action="store_true", help="play the game's sound (default: muted), only for a test of the sound itself")
+    p.add_argument("--folder", help="start from this player folder of yours (a copy of a build with your own DLL) instead of a shared build or light "
+                   "copy; refused when its DLL does not fit its data (agentplay_fit.py)")
     p.add_argument("--idle-minutes", type=float, help="end the game after this long without a command (agentplay.json idleMinutes, "
                    "else 30; 0: never)")
     p.add_argument("--room-wait", type=float, default=90, help="seconds to wait when the PC has no room for one more game")
@@ -1621,7 +1707,7 @@ class Here:
             raise AttributeError(name) from None
 
 
-agentplay_copy.ap = agentplay_room.ap = Here()
+agentplay_copy.ap = agentplay_fit.ap = agentplay_room.ap = Here()
 
 if __name__ == "__main__":
     main()

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.16.0 - 2026-12-23
+
+- Players that crash at the start ("The file 'level10' is corrupted ... Position out of bounds"): the cause was always a copy of a build with
+  an own DLL whose stored fields differ from the data. New command `agentplay_fit.py FOLDER NEW.dll`: does it fit, or which classes changed;
+  `--make` puts it in, as a test version that reads the old data when it has to (`FitDll.cs`).
+- `start` refuses such a copy with one line instead of letting it crash, also when an agent's own script calls `start_player`. New:
+  `start --folder PATH` starts from any player folder.
+- A player that crashes all the same shows no window of its own or of Windows, and the answer to `start` names the reason.
+- Agents' own scripts keep working: `compile_patch` and `player_sources` are back (1.15.0 had dropped them), and `start_player` never takes a
+  light copy when such a script chose the folder.
+- The compiled helpers are named after their version, so an update never replaces one that is just running.
+
 ## 1.15.0 - 2026-12-23
 
 - Light copies: `build --mine` with only changed scripts gives that agent an own copy of the newest build in seconds, without Unity, without

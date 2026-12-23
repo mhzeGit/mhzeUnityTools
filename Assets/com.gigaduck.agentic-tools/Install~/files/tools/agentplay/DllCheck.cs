@@ -12,6 +12,7 @@
 //     order        [DefaultExecutionOrder] changed or new: the order is stored in the build
 //     missing      libraries, types or members the build does not hold (it may have been stripped)
 //     runtimeInit  the [RuntimeInitializeOnLoadMethod] methods, for RuntimeInitializeOnLoads.json; runtimeInitChanged
+//   DllCheck stored <a.dll>          {"type": [["stored field", "what it is"], ...]} in the order Unity stores them, for FitDll
 //   DllCheck same <a.dll> <b.dll>    SAME or DIFFERENT with the first differences; exit 0 or 1
 using System;
 using System.Collections.Generic;
@@ -374,7 +375,7 @@ sealed class Dll : ISignatureTypeProvider<string, object>
         return NeverStored.Any(n => type.StartsWith(n, StringComparison.Ordinal) && (n.EndsWith(".") || n.EndsWith("`") || type.Length == n.Length || type[n.Length] == '<' || type[n.Length] == '`')) ? "" : "x";
     }
 
-    /// The fields Unity stores for a type, in order: name -> text.
+    /// The fields Unity stores for a type, in order: name -> what lies in the data, a tab, and what else counts.
     public List<(string name, string text)> StoredFields(TypeDefinitionHandle h) => Quiet(() =>
     {
         var list = new List<(string, string)>();
@@ -389,8 +390,8 @@ sealed class Dll : ISignatureTypeProvider<string, object>
             if (!asked && !isPublic) continue;
             string type = f.DecodeSignature(this, null), stored = asReference ? "reference" : Stored(type);
             if (stored == "") continue;
-            list.Add((M.GetString(f.Name), type + " " + stored + (asked && (a & FieldAttributes.NotSerialized) != 0 ? " !ns" : "")
-                      + " " + Attribute(f.GetCustomAttributes(), "UnityEngine.Serialization.FormerlySerializedAsAttribute")));
+            list.Add((M.GetString(f.Name), type + " " + stored + "\t" + (asked && (a & FieldAttributes.NotSerialized) != 0 ? "!ns " : "")
+                      + Attribute(f.GetCustomAttributes(), "UnityEngine.Serialization.FormerlySerializedAsAttribute")));
         }
         return list;
     });
@@ -630,14 +631,13 @@ static class DllCheck
     static int Main(string[] args)
     {
         if (args.Length == 3 && args[0] == "same") return Same(new Dll(args[1]), new Dll(args[2]));
+        if (args.Length == 2 && args[0] == "stored") return StoredList(new Dll(args[1]));
         if (args.Length < 2) { Console.Error.WriteLine("usage: DllCheck <old.dll> <new.dll> [Managed folder] | same <a.dll> <b.dll>"); return 2; }
         var old = new Dll(args[0]);
         var now = new Dll(args[1]);
 
-        // Which types can lie in a scene, prefab or asset: Unity objects, [Serializable] types, and what they derive from.
-        Func<Dll, HashSet<string>> stored = d => new HashSet<string>(d.Types.Where(p => !Generated(p.Key) && (d.MaybeUnityObject(p.Value) || d.Storable(p.Value))).SelectMany(p => d.Chain(p.Value).own.Select(d.Def)));
-        var before = stored(old);
-        var after = stored(now);
+        var before = InData(old);
+        var after = InData(now);
         var both = before.Union(after).Where(t => old.Types.ContainsKey(t) && now.Types.ContainsKey(t)).ToList();
         Func<Dll, string, string> shape = (d, t) =>
         {
@@ -679,6 +679,15 @@ static class DllCheck
         Console.WriteLine("{\"layout\":" + List(layout) + ",\"defaults\":" + List(defaults) + ",\"added\":" + List(objectsNow.Except(objectsBefore)) + ",\"removed\":" + List(removed)
             + ",\"editorHooks\":" + List(hooks) + ",\"burst\":" + List(burst.Select(k => k.Substring(k.IndexOf(' ') + 1))) + ",\"burstMembers\":" + burstNow.Count + ",\"order\":" + List(order) + ",\"missing\":" + List(missing)
             + ",\"runtimeInitChanged\":" + (initBefore.SequenceEqual(initNow) ? "false" : "true") + ",\"runtimeInit\":[" + string.Join(",", initNow) + "]}");
+        return 0;
+    }
+
+    /// Which types can lie in a scene, prefab or asset: Unity objects, [Serializable] types, and what they derive from.
+    static HashSet<string> InData(Dll d) => new HashSet<string>(d.Types.Where(p => !Generated(p.Key) && (d.MaybeUnityObject(p.Value) || d.Storable(p.Value))).SelectMany(p => d.Chain(p.Value).own.Select(d.Def)));
+
+    static int StoredList(Dll d)
+    {
+        Console.WriteLine("{" + string.Join(",", InData(d).OrderBy(t => t, StringComparer.Ordinal).Select(t => Json(t) + ":[" + string.Join(",", d.StoredFields(d.Types[t]).Select(f => "[" + Json(f.name) + "," + Json(f.text) + "]")) + "]")) + "}");
         return 0;
     }
 

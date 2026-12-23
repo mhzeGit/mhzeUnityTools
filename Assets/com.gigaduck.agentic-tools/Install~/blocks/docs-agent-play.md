@@ -307,6 +307,11 @@ once. The shared build is never written to and `latest.txt` does not change.
   settings; Burst code or anything it uses; `OnValidate`, serialization callbacks and start code of `[ExecuteAlways]` scripts; editor
   code that takes part in a build; a library, type or member the build does not hold; a new script that a changed prefab, scene or
   asset already uses. Once per build its unchanged sources must also compile to the very code it holds (`_compile/selftest.txt`).
+- **A copy of a build with a DLL of your own** (for a test a light copy refuses): scenes and assets in it are plain bytes in the order of the
+  old stored fields, so other stored fields crash it. `python tools/agentplay/agentplay_fit.py FOLDER NEW.dll` says whether it fits and which
+  classes changed; `--make` puts it in, as a test version that fits when it has to: new stored fields have only the code's default there, for
+  values from scenes or assets make a full build. Start it with `start NAME --folder FOLDER`; one that would crash is refused. Give the
+  compiler the scripts in the order of the build's own list, or the fields of a class in several files change places.
 - **Cleaned up by itself**: the two newest of an agent stay, for at most six hours; never one a game runs from.
 
 `build` without `--mine` still patches the shared build when every change since then is a script, with the same checks. `build --full`
