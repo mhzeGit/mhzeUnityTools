@@ -149,9 +149,9 @@ flow, contents, reset behavior, or ownership changed. Passing an earlier snapsho
 later edits. Finish when scoped acceptance conditions and appropriate project checks pass;
 otherwise identify the concrete remaining limitation.
 
-Restore test state and leave the editor in the agreed state. In BlahBlahFamilyV6 agents never enter
-Play Mode in the editor: test once, at the end, in your own standalone player (`Docs/rules/TESTING.md`,
-`Docs/AGENT_PLAY.md`) and stop it afterwards. Protect persistent saves and their in-memory caches from test deaths.
+Restore test state and leave the editor in the agreed state. In BlahBlahFamilyV6 test once, at the end: in editor
+Fast Play when Unity is not busy and `agentplay.py editor claim` succeeds (stop it and `editor release` after), otherwise in your
+own standalone player, stopped afterwards (`Docs/rules/TESTING.md` rule 1, `Docs/AGENT_PLAY.md`). Protect persistent saves and their in-memory caches from test deaths.
 
 Document how the user can adjust and test the result. Report the checks performed, the player-view
 moments inspected, known placeholders, and any untested conditions. Separate state verification,

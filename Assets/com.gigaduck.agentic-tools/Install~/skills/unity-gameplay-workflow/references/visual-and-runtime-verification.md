@@ -141,7 +141,7 @@ counter may need a per-scenario baseline; a timeout may expire before several qu
 an ingredient collection may lose items that pickup reparented. Inspect the timeline, preserve
 the intended acceptance condition, fix the responsible cause, and repeat the affected scenario.
 
-Test re-entry with the project's actual reload configuration. Include relevant repeated runs (re-enter the stage in the same player; in BlahBlahFamilyV6 agents never use editor Fast Play)
+Test re-entry with the project's actual reload configuration. Include relevant repeated runs (re-enter the stage in the same player or Fast Play session)
 if cached hierarchy or static state is involved. Test recovery after objects
 have been moved, consumed, hidden, reparented, or broken. If the story supports skip/rewind, verify
 their resulting world state and that the activity can run again afterwards.
@@ -151,8 +151,8 @@ their resulting world state and that the activity can run again afterwards.
 Before testing, preserve the current save state and runtime settings. Restore persistent data and
 its in-memory caches as appropriate to the project; replacing save bytes alone may leave a static
 cache dirty. Restore runtime overrides such as background ticking, speed, death-screen delays,
-NPC commands, and forced views. Stop your own standalone player (`agentplay.py stop NAME`); agents never start editor Play Mode in BlahBlahFamilyV6,
-so there are no Enter Play Mode settings to restore.
+NPC commands, and forced views. Stop your own standalone player (`agentplay.py stop NAME`), or stop editor Fast Play (`fast_play` `action: "stop"`
+restores the Enter Play Mode settings) and run `agentplay.py editor release`.
 
 Report which branches passed, which player-view moments were inspected, whether timing/audio were
 observed at normal speed, and which interactions were API-driven. Associate the result with the

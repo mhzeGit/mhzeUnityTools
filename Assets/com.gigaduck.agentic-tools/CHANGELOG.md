@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.17.0 - 2026-12-24
+
+- `build --mine PATH... --now`: an own playable copy at once, never waiting for a build and never starting Unity. A true light copy when that is
+  possible, else a TEST copy: new stored fields, changed defaults or an asset among the files no longer mean waiting for the build lock. The
+  output, and later `start`, list what is not real in it.
+- `start` picks the copy with the longest name that fits instead of asking back.
+- Skills `environment-design` and `unity-gameplay-workflow`: editor Fast Play is allowed under the claim, as the rules say.
+
 ## 1.16.0 - 2026-12-23
 
 - Players that crash at the start ("The file 'level10' is corrupted ... Position out of bounds"): the cause was always a copy of a build with

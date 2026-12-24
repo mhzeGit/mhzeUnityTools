@@ -586,6 +586,29 @@ class Copies(Project):
         self.put("Assets/Art/x.mat", "22")
         self.assertIn("x.mat is not a script", self.build("Assets/Art/x.mat")[1])
 
+        # --now never waits and never builds: a test copy, which says what is not real in it
+        plain = (self.root / a).read_text()
+        self.put(a, plain.replace("int m;", "int m; [SerializeField] float fresh = 3f;").replace("a-new", "a-now"))
+        self.put("Assets/Art/n.mat", "new")
+        latest = ap.latest_build()
+        built, text = self.build(a, "Assets/Art/n.mat", by="nora", now=True)
+        self.assertEqual(built, 0, text)
+        self.assertIn("TEST COPY", text)
+        self.assertRegex(text, r"NOT IN IT, the old version is: \S*n\.mat")
+        self.assertRegex(text, r"A \| only the code's default: fresh")
+        path, info = self.newest()
+        self.assertIn("a-now".encode("utf-16-le"), self.code_of(path))
+        self.assertIsNone(ap.agentplay_fit.problem(path), "it reads the old data")
+        found = copy.choose("nora", [a, "Assets/Art/n.mat"], ap.scan_sources()[1], latest, lambda n: False)
+        self.assertEqual(found[0], path)
+        self.assertIn("TEST COPY, not real in it", found[2], "start says it too")
+        self.assertIn("EXIT 3", self.build("Assets/Art/n.mat", by="nils", now=True)[1], "nothing a copy could hold")
+        self.assertEqual(ap.latest_build(), latest)
+        self.drop("Assets/Art/n.mat")
+        self.put(a, plain.replace("a-new", "a-true"))
+        self.assertIn("LIGHT COPY", self.build(a, by="nora", now=True)[1], "a true one whenever that is possible")
+        self.put(a, plain)
+
         # a new script that a changed prefab already uses: that prefab belongs to the change
         self.put("Assets/Scripts/F.cs", "using UnityEngine; public class F : MonoBehaviour { }")
         self.put("Assets/Scripts/F.cs.meta", "guid: 0123456789abcdef0123456789abcdef\n")
@@ -738,6 +761,14 @@ class Choice(Project):
         os.environ["AGENTPLAY_AGENT"] = "test:third"
         self.assertEqual(pick("claude"), latest, "a name that only begins alike is somebody else's")
         os.environ["AGENTPLAY_AGENT"] = "test:me"
+
+    def test_the_longest_name_that_fits_is_meant(self):
+        info = lambda by: (Path(by), {"by": by, "agent": self.copy.agent_id()})
+        with mock.patch.object(self.copy, "all_copies", lambda: [info("me"), info("me-boss"), info("other")]), mock.patch.object(self.copy, "named_records", lambda: []):
+            self.assertEqual([c[1]["by"] for c in self.copy.my_copies("me-boss-1")], ["me-boss"])
+            self.assertEqual([c[1]["by"] for c in self.copy.my_copies("me-2")], ["me"])
+            with self.assertRaises(self.copy.Refused):
+                self.copy.my_copies("somebody")
 
     def test_a_newer_shared_build_wins_when_it_holds_the_files(self):
         self.fake("copy-1", "me", "test:me", hours=1)

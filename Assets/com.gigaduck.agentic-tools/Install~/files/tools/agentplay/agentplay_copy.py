@@ -20,7 +20,8 @@ import time
 import uuid
 from pathlib import Path
 
-import agentplay_room  # beside this file
+import agentplay_fit  # these lie beside this file
+import agentplay_room
 
 ap = None  # agentplay.py's functions and paths, set when it loads
 
@@ -421,15 +422,20 @@ BLOCKERS = (("layout", "stored fields changed in "), ("defaults", "the default o
             ("order", "the execution order changed: "), ("missing", "the build does not hold "))
 
 
-def check_code(build, dll):
-    """DllCheck's answer. Raises Refused for everything a swapped DLL can't do."""
+def check_code(build, dll, test=None):
+    """DllCheck's answer. Raises Refused for everything a swapped DLL can't do. `test`: a list; then only what cannot run at all is refused, and
+    the list gets a line for everything that is not real in the copy."""
     managed = build / "AgentPlay_Data" / "Managed"
     with agentplay_room.slot("check", threads()):
         proc = tool([ap.dotnet_exe(), ap.dllcheck_tool(), managed / (ap.PLAYER_ASSEMBLY + ".dll"), dll, managed])
     if proc.returncode != 0:
         raise Refused("DllCheck failed: " + (proc.stderr or proc.stdout)[-600:])
     check = json.loads(proc.stdout)
-    why = [text + ", ".join(check[key][:3]) + (" and %d more" % (len(check[key]) - 3) if len(check[key]) > 3 else "") for key, text in BLOCKERS if check[key]]
+    why = [text + ", ".join(check[key][:3]) + (" and %d more" % (len(check[key]) - 3) if len(check[key]) > 3 else "") for key, text in BLOCKERS if check[key] and (test is None or key == "missing")]
+    if test is not None:
+        test += agentplay_fit.notes(dict(check, missing=[]))
+        if check["burst"]:
+            test.append("Burst jobs still run the build's old native code: " + list_names(sorted({b.split("/")[0].split("::")[0].split(".")[-1] for b in check["burst"]}), 4))
     if why:
         raise Refused("; ".join(why)[:600])
     return check
@@ -491,9 +497,22 @@ def needed_from_others(error, others, sources):
     return new or holding
 
 
-def make(build, names, files, by, began):
+def split_for_test(mine, old, files, sources):
+    """For a test copy: ({change: signature} that can go into it, {the others}). One file at a time, so one of them does not stop the rest."""
+    fit, without = {}, {}
+    for name, value in mine.items():
+        try:
+            sort_changes({name: value}, old, files, sources)
+            fit[name] = value
+        except Refused:
+            without[name] = value
+    return fit, without
+
+
+def make(build, names, files, by, began, now=False):
     """The light copy of `build` with this agent's changes. Returns (info, None), or (None, line) when no change is in
-    the game. Raises Refused (a full build is needed) or CompileError."""
+    the game. Raises Refused (a full build is needed) or CompileError. `now`: a TEST copy when a true one is not possible; info["test"] says what
+    is not real in it, info["without"] which of the files it does not hold."""
     old = ap.read_manifest(build)
     if old is None:
         raise Refused("the newest build has no list of its files")
@@ -503,7 +522,17 @@ def make(build, names, files, by, began):
     if not mine:
         return None, "none of your files differs from the newest build"
     sources = save_sources(build, old)
-    scripts, outside = sort_changes(mine, old, files, sources)
+    without, test = {}, None
+    try:
+        scripts, outside = sort_changes(mine, old, files, sources)
+    except Refused:
+        if not now:
+            raise
+        test = []
+        mine, without = split_for_test(mine, old, files, sources)
+        scripts, outside = sort_changes(mine, old, files, sources)
+        if not scripts:
+            raise Refused("none of your changes is a script a copy can hold (%s)" % list_names(sorted(without)))
     if not scripts:
         return None, "only editor files changed (%s); they are not part of the game" % ", ".join(outside[:3])
     why = agentplay_room.disk_problem(0.1)
@@ -531,11 +560,21 @@ def make(build, names, files, by, began):
                 take(more + [n + ".meta" for n in more], own_root)
                 borrowed += more
         tested()
-        check = check_code(build, dll)
+        try:
+            check = check_code(build, dll)
+        except Refused:
+            if not now:
+                raise
+            test = [] if test is None else test
+            dll, check, changed_fields = agentplay_fit.for_copy(build, dll, work / "fit" / dll.name)
+            test += changed_fields
+            check = check_code(build, dll, test)
         users = used_by_data(scripts, all_changes) if scripts else {}
         new = {t.split(".")[-1].split("/")[-1] for t in check["added"]}
         for script, data in users.items():
-            if Path(script).stem in new:  # the build has no entry for this script, so the object in that file would lose it
+            if Path(script).stem in new and test is not None:
+                test.append("%s uses the new script %s, but the copy holds the old file" % (data[0].rsplit("/", 1)[-1], Path(script).stem))
+            elif Path(script).stem in new:  # the build has no entry for this script, so the object in that file would lose it
                 raise Refused("%s already uses the new script %s" % (data[0], script.rsplit("/", 1)[1]))
         game = work / "game"
         ap.link_tree(build, game)
@@ -551,6 +590,11 @@ def make(build, names, files, by, began):
         info = {"name": name, "light": True, "base": build.name, "by": by, "builtBy": by, "agent": agent_id(), "own": own, "borrowed": borrowed, "newTypes": check["added"],
                 "notIn": left[:200], "dataNotIn": sorted({d for data in users.values() for d in data})[:50], "builtAt": time.strftime("%Y-%m-%d %H:%M:%S"), "builtAtEpoch": time.time(), "durationSeconds": round(time.time() - began, 1),
                 "unity": "light copy of %s, no Unity" % build.name}
+        if test is not None:
+            if without:
+                test.insert(0, "NOT IN IT, the old version is: " + list_names(sorted(n for n in without if not n.endswith(".meta") or n[:-5] not in without), 12))
+            info.update(test=test, without=without)
+        agentplay_fit.mark(game, agentplay_fit.digest(dll))
         ap.write_text_atomic(game / "build-info.json", json.dumps(info, indent=1))
         os.replace(game, copies_dir() / name)
         return info, None
@@ -566,7 +610,7 @@ def list_names(names, most=3):
 def describe(info):
     """The one line that says what a copy is."""
     own = [n for n in info["own"] if n not in info["borrowed"] and n.endswith(".cs")]
-    text = "LIGHT COPY %s in %.0fs: the build %s with only your %d script(s) (%s)" % (info["name"], info["durationSeconds"], info["base"], len(own), list_names(own))
+    text = "%s COPY %s in %.0fs: the build %s with only your %d script(s) (%s)" % ("LIGHT" if info.get("test") is None else "TEST", info["name"], info["durationSeconds"], info["base"], len(own), list_names(own))
     if info["borrowed"]:
         text += " and %d of other agents that yours need(s) (%s)" % (len(info["borrowed"]), list_names(info["borrowed"]))
     return text + "; no Unity, no waiting"
@@ -595,6 +639,11 @@ def effective_manifest(path, info):
             files.pop(name, None)
         else:
             files[name] = value
+    for name, value in info.get("without", {}).items():  # a test copy says itself that it holds the old one
+        if value is None:
+            files.pop(name, None)
+        else:
+            files[name] = value
     return files
 
 
@@ -610,9 +659,16 @@ def my_copies(player):
         return exact  # known by name; without a copy, another agent's of this session would be the wrong one
     found = [c for c in found if me and c[1].get("agent") == me]
     found = [c for c in found if like(player, c[1].get("by"))] or found
+    starts = [c[1]["by"] for c in found if c[1].get("by") and player.startswith(c[1]["by"])]
+    if starts:  # me-boss-1 belongs to me-boss, not to me
+        found = [c for c in found if c[1].get("by") == max(starts, key=len)]
     if len({c[1].get("by") for c in found}) > 1:
         raise Refused("this session has light copies for %s: say which with start %s --mine <your files>" % (", ".join(sorted({str(c[1].get("by")) for c in found})), player))
     return found
+
+
+def unreal(info):
+    return None if not info.get("test") else "TEST COPY, not real in it: " + " | ".join(info["test"])
 
 
 def choose(player, names, files, latest, latest_holds):
@@ -630,7 +686,7 @@ def choose(player, names, files, latest, latest_holds):
         for path, info in mine:
             manifest = effective_manifest(path, info)
             if manifest is not None and not ap.missing_from(manifest, files, names):
-                return path, info, None
+                return path, info, unreal(info)
         return latest, None, None  # the caller says that it does not hold them
     if not mine:
         held = ap.read_manifest(latest) or {}
@@ -641,7 +697,7 @@ def choose(player, names, files, latest, latest_holds):
     if latest is not None and (ap.read_info(latest) or {}).get("builtAtEpoch", 0) > info["builtAtEpoch"] and latest_holds(own):
         return latest, None, None
     stale = [n for n in own if files.get(n) != info["own"][n]]
-    return path, info, "you changed %s after this copy was made: build --mine again" % list_names(stale) if stale else None
+    return path, info, "you changed %s after this copy was made: build --mine again" % list_names(stale) if stale else unreal(info)
 
 
 def prune():

@@ -307,6 +307,10 @@ once. The shared build is never written to and `latest.txt` does not change.
   settings; Burst code or anything it uses; `OnValidate`, serialization callbacks and start code of `[ExecuteAlways]` scripts; editor
   code that takes part in a build; a library, type or member the build does not hold; a new script that a changed prefab, scene or
   asset already uses. Once per build its unchanged sources must also compile to the very code it holds (`_compile/selftest.txt`).
+- **`--now`** (`build --by NAME --mine PATH... --now`) never waits for the build lock and never starts Unity: a true light copy when that is
+  possible, else a TEST copy with your scripts on the old data. New stored fields have only the code's default in it, files that are no scripts
+  stay the old ones, and the output (later also the start record's `note`) lists all of it. Good for trying and measuring code; what you
+  report as tested from an asset, scene or stored value needs a full build. Exit 3: nothing of yours can be in a copy.
 - **A copy of a build with a DLL of your own** (for a test a light copy refuses): scenes and assets in it are plain bytes in the order of the
   old stored fields, so other stored fields crash it. `python tools/agentplay/agentplay_fit.py FOLDER NEW.dll` says whether it fits and which
   classes changed; `--make` puts it in, as a test version that fits when it has to: new stored fields have only the code's default there, for

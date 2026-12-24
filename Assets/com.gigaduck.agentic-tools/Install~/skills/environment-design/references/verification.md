@@ -16,7 +16,7 @@ Record files actually opened and observed issues. Recapture affected views after
 
 ## Runtime checks
 
-Use the existing intended controller and repository-approved testing tools. In BlahBlahFamilyV6 agents do not use editor Play Mode: walk it in your own standalone player (`walk`, `teleport`; `Docs/rules/TESTING.md`) and stop it afterward. Do not add a replacement controller for easier testing.
+Use the existing intended controller and repository-approved testing tools. In BlahBlahFamilyV6 walk it in editor Fast Play when Unity is free and `agentplay.py editor claim` succeeds, otherwise in your own standalone player (`walk`, `teleport`; `Docs/rules/TESTING.md` rule 1), and stop it afterward. Do not add a replacement controller for easier testing.
 
 Traverse the route, doorways, stairs/slopes, corners and narrow spaces. Test floor/wall collision, headroom, camera clipping, fall-throughs, unintended escape routes and relevant moving doors/props. Teleportation or a NavMesh path does not prove the controller can walk there.
 

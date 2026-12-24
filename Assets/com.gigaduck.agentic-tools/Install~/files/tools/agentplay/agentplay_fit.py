@@ -207,6 +207,22 @@ def make(old, new, out, libraries):
     return lines
 
 
+def for_copy(build, dll, out):
+    """For a test copy: (a DLL that reads the build's data, DllCheck's answer for it, [lines about changed fields]). Raises agentplay_copy.Refused."""
+    old, managed = code_of(build), code_of(build).parent
+    try:
+        check, lines = compare(old, dll, managed), []
+        if check["layout"] and sort_layout(*stored(old, dll), check["layout"])[0]:
+            lines = make(old, dll, out, managed)
+            dll, check = out, compare(old, out, managed)
+            wrong = sort_layout(*stored(old, dll), check["layout"])[0] if check["layout"] else []
+            if wrong:
+                raise ap.agentplay_copy.Refused("not even a test copy can read the build's data: " + "; ".join(difference(*stored(old, dll), wrong)))
+        return dll, check, lines
+    except Unknown as why:
+        raise ap.agentplay_copy.Refused(str(why))
+
+
 def put_in(folder, dll, check):
     """The DLL and the list of methods Unity calls at the start of the game. Breaks hard links, so the build stays as it is."""
     ap.agentplay_copy.swap_code(folder, folder, dll, dict(check, runtimeInitChanged=True))  # always: the list may be from an earlier DLL

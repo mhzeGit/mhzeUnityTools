@@ -92,6 +92,8 @@ with `attention {focus: ...}` at what your check is about; turn it off only for 
    - `no light copy, a full build is needed: <reason>`: a scene, prefab, asset, package or setting changed, or code whose effect a
      full build stores elsewhere (a stored field or its default value, Burst code, an execution order, `OnValidate`). It then makes
      the full build by itself. That is correct; do not work around it.
+   - In a hurry, or somebody else is building: add `--now`. You always get an own copy at once; when it is a `TEST COPY`, it lists what is
+     not real in it (new stored fields, assets). Say so in your report.
    - A start record with a `note` that the build does not hold your changes: you would test the old code. Build first.
    - Never start a full build per small change, never run several builds in parallel or poll `Builds/AgentPlay/build.lock`, and
      never kill a build or player you did not start. `build` blocks once and prints one result; while it waits on another

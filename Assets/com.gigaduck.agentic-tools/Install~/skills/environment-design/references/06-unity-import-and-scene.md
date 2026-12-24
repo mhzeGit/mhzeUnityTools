@@ -42,7 +42,7 @@ Posterize/SSAO features are project-wide; do not retune them for one room.
    Walk: (a) the whole perimeter just inside the walls, (b) every aisle (between boilers, along the trench, to the door), (c) up the stairs to the landing and along it, (d) through the entrance door both ways, (e) into every corner behind props.
    Expected: end positions match the plan, `maxY` rises by the landing height on stairs, no leg ends early. A leg that stops early = a collider gap or a step above the step height: fix the collider or the asset.
 3. `bo.py op Cast f0=.. f1=.. f2=.. "text=dx,dy,dz;..."` sphere-casts (r 0.3) to see what blocks a route; `bo.py op Nudge "text=Name:+dx,dy,dz"` moves placed instances (fix a prop that blocks a route; remember to save).
-4. Edit-mode physics tests are diagnostics; if Play Mode is unavailable, report runtime traversal as unverified. In BlahBlahFamilyV6 do not enter editor Play Mode (AGENTS.md): walk it in your own standalone player (`Docs/rules/TESTING.md`), batched with the rest of the task's checks, and also with `walk`
+4. Edit-mode physics tests are diagnostics; if Play Mode is unavailable, report runtime traversal as unverified. In BlahBlahFamilyV6 walk it in editor Fast Play under the editor claim, otherwise in your own standalone player (`Docs/rules/TESTING.md` rule 1), batched with the rest of the task's checks, and also with `walk`
    (`probe`, `move`, `teleport`). **Check for a human first** (`Mouse.current.lastUpdateTime`): never fight the user's input. Say in the report which of the two you ran.
 5. Reachability beyond the floor: headroom under the landing, door widths >= 0.9 m, no gaps between floor pieces and walls the capsule can fall into, no collider sticking into aisles.
 

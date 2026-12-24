@@ -828,7 +828,7 @@ def print_shared(build, files, names):
             print("Is one of these yours? Then: build --mine <your files>")
 
 
-def make_light_copy(build, extras, files, mine, by):
+def make_light_copy(build, extras, files, mine, by, now=False):
     """Tries to serve --mine with a light copy of the newest build. True when it answered; False when a full build is needed."""
     began = time.time()
     old = read_manifest(build)
@@ -839,12 +839,12 @@ def make_light_copy(build, extras, files, mine, by):
         print("no light copy, a full build is needed: the newest build has other build options or package pins", flush=True)
         return False
     try:
-        info, nothing = agentplay_copy.make(build, names, files, by, began)
+        info, nothing = agentplay_copy.make(build, names, files, by, began, now)
     except agentplay_copy.CompileError as error:
         fail("your scripts do not compile on the newest build:\n  %s\nFix them and run build again. When they need a change another agent has not "
              "finished, wait for it to land." % error)
     except agentplay_copy.Refused as why:
-        print("no light copy, a full build is needed: %s" % why, flush=True)
+        print("no light copy, a full build is needed: %s%s" % (why, "" if now else ". Or add --now: a TEST copy at once, which says what is not real in it"), flush=True)
         return False
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:  # never in the way of the build it stands in for
         print("no light copy (%s: %s), a full build is needed" % (type(error).__name__, str(error)[:200]), flush=True)
@@ -853,6 +853,8 @@ def make_light_copy(build, extras, files, mine, by):
         print("NOTHING TO BUILD: %s. Use the newest build: start NAME" % nothing)
         return True
     print(agentplay_copy.describe(info))
+    if info.get("test") is not None:
+        print("Not real in it (that needs a full build):\n" + "\n".join("  " + line for line in info["test"] or ["nothing found that differs"]))
     print("Start it: start NAME --mine <the same files>. Your changes only: other agents' later work is not in it"
           + (" (%d script(s), such as %s; if one is yours, add it to --mine)" % (len(info["notIn"]), agentplay_copy.list_names(info["notIn"])) if info["notIn"] else ""))
     if info["dataNotIn"]:
@@ -869,6 +871,7 @@ def cmd_build(args):
     PIN_OVERRIDES.update(resolve_pins(args.pin))
     mine = own_paths(args.mine)
     share = not args.force and not args.full
+    now = getattr(args, "now", False)
     refused = None  # the build a light copy was refused for: patching it with even more changes would be refused as well
     if mine and share and latest_build() is not None:  # his files may be in it already: then he need not even queue
         build = latest_build()
@@ -876,9 +879,11 @@ def cmd_build(args):
         if share_problem(build, extras, files, mine, pins=PIN_OVERRIDES) is None:
             print_shared(build, files, mine)
             return
-        if make_light_copy(build, extras, files, mine, args.by):
+        if make_light_copy(build, extras, files, mine, args.by, now):
             return
         refused = build
+    if now:
+        fail("no copy possible right now (reason above)" if refused else "--now needs --mine <your files> and a build to copy", 3)
     acquire_build_lock()
     try:
         current = latest_build()
@@ -1549,6 +1554,9 @@ def main():
     p = sub.add_parser("build")
     p.add_argument("--force", action="store_true", help="full rebuild even when the build is current")
     p.add_argument("--full", action="store_true", help="never patch: always run the full Unity build")
+    p.add_argument("--now", action="store_true",
+                   help="with --mine: never wait and never start Unity. When a true light copy is not possible, make a TEST copy: it runs your "
+                        "scripts on the old data, and the output lists what is not real in it")
     p.add_argument("--by", help="who asked for the build, kept in the build record (your agent name)")
     p.add_argument("--mine", nargs="+", action="extend", metavar="PATH",
                    help="the files or folders you changed: when the newest build holds them as they are now, use it and do "
