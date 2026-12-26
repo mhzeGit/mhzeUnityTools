@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.19.0 - 2026-12-26
+
+- Test builds clean up after themselves. `private NAME` makes a build folder of an agent's own (`_private_NAME`: hard links, owner
+  file); it is removed when its last player stops, unless `--keep-hours` asks otherwise, and by every `build`, `start` and `stop`
+  after 4 hours without use. `cleanup [--by NAME] [--dry-run]` at the end of a task.
+- Claims (`agentplay_clean.py`): `build`, `start` and `private` note who uses which build; one agent's "done" ends only its own
+  note, and a crashed agent's runs out by itself. Never removed: the newest shared build, a folder a program runs from, a folder
+  being made, anything behind a link or junction. `list` shows who needs each build and when it goes.
+- Videos, run folders and `_originals` are never removed automatically; `list` and `cleanup` show their size.
+
 ## 1.18.0 - 2026-12-26
 
 - Agent Play now gathers nearby requests for one full build and admits players in arrival order. Use `plan` while finishing and `coordination` for live status. Tools > Agentic Tools > Agent Play controls local limits, editor access and routine test approval. Fast Play agents pass their claim name as `by` for play and stop.

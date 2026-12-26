@@ -110,7 +110,8 @@ with `attention {focus: ...}` at what your check is about; turn it off only for 
      never kill a build or player you did not start. `build` blocks once and prints one result; while it waits on another
      agent's build it says so once.
 3. Every agent runs **its own instance** of that build: `start <tool>-<task-slug>`, a name nobody else uses. Never `send` to,
-   `stop` or kill another agent's player; never `stop --all`. Stop your own player when you finish. `start` waits when the PC has no
+   `stop` or kill another agent's player; never `stop --all`. When your test is done, clean up: `stop` your player, then
+   `cleanup --by <your name>`. `start` waits when the PC has no
    room for one more game (number of games, graphics memory) and gives up with exit 5: stop your idle players, try later or use
    `--headless`. A player nobody uses for 30 minutes ends by itself.
 4. Builds are tracked automatically ([`AGENT_PLAY.md`]({{RULES_TO_DOCS}}/AGENT_PLAY.md) "Build records"): time, duration, who asked,

@@ -701,23 +701,5 @@ def choose(player, names, files, latest, latest_holds):
 
 
 def prune():
-    """Removes copies nobody needs: older ones of the same agent, old ones, and those of a build that is gone. Never one in use."""
-    if not copies_dir().is_dir():
-        return
-    used = {(run / "build.txt").read_text().strip() for run in ap.RUNS.glob("*") if (run / "build.txt").exists() and ap.pid_alive(ap.instance_pid(run) or 0, ap.EXE)} if ap.RUNS.exists() else set()
-    now, count = time.time(), {}
-    for path, info in all_copies():
-        key = (info.get("agent"), info.get("by"))
-        count[key] = count.get(key, 0) + 1
-        age = (now - info["builtAtEpoch"]) / 3600
-        # A copy of a deleted build is the only thing that still keeps that build's gigabytes on the disk.
-        if path.name not in used and (count[key] > KEEP_PER_AGENT or age > KEEP_HOURS or (age > 1 and not (ap.HOME / info["base"]).is_dir())):
-            gone = path.with_name("_gone-" + path.name)
-            try:
-                os.replace(path, gone)  # at once, so that nobody starts from half of it; fails while a game uses it
-            except OSError:
-                continue
-            shutil.rmtree(gone, ignore_errors=True)
-    for path in [*copies_dir().glob("_gone-*"), *(copies_dir() / "_work").glob("*")]:
-        if now - path.stat().st_mtime > 3600:
-            shutil.rmtree(path, ignore_errors=True)
+    """Removes copies nobody needs (and every other such build folder): agentplay_clean.py. Never one in use."""
+    ap.agentplay_clean.tidy()

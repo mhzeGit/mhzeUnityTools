@@ -93,6 +93,8 @@ python tools/agentplay/agentplay.py send NAME '{"op":"status"}'
 python tools/agentplay/agentplay.py shot NAME --as hall --pos=-6,2,-14 --look=-6,1,-8
 python tools/agentplay/agentplay.py sheet NAME               # pack the pictures into labelled contact sheets (needs Pillow)
 python tools/agentplay/agentplay.py stop NAME                # always stop your own player; never `stop --all` (it stops other agents')
+python tools/agentplay/agentplay.py cleanup --by me           # when your test is done: give your builds back, remove what nobody needs (--dry-run first shows it)
+python tools/agentplay/agentplay.py private me-probe          # a build folder of your own (_private_me-probe) for what a light copy cannot do
 python tools/agentplay/agentplay.py editor claim --by NAME --why "what you test"  # Unity not busy + claim free: test in editor Fast Play instead (TESTING.md rule 1); then: editor release --by NAME
 ```
 
@@ -343,15 +345,40 @@ once. The shared build is never written to and `latest.txt` does not change.
   possible, else a TEST copy with your scripts on the old data. New stored fields have only the code's default in it, files that are no scripts
   stay the old ones, and the output (later also the start record's `note`) lists all of it. Good for trying and measuring code; what you
   report as tested from an asset, scene or stored value needs a full build. Exit 3: nothing of yours can be in a copy.
-- **A copy of a build with a DLL of your own** (for a test a light copy refuses): scenes and assets in it are plain bytes in the order of the
+- **A copy of a build with a DLL of your own** (for a test a light copy refuses): make it with `private NAME` (below); scenes and assets in it are plain bytes in the order of the
   old stored fields, so other stored fields crash it. `python tools/agentplay/agentplay_fit.py FOLDER NEW.dll` says whether it fits and which
   classes changed; `--make` puts it in, as a test version that fits when it has to: new stored fields have only the code's default there, for
   values from scenes or assets make a full build. Start it with `start NAME --folder FOLDER`; one that would crash is refused. Give the
   compiler the scripts in the order of the build's own list, or the fields of a class in several files change places.
-- **Cleaned up by itself**: the two newest of an agent stay, for at most six hours; never one a game runs from.
+- **Cleaned up by itself** (below): the two newest of an agent stay, for at most six hours unless still claimed.
 
 `build` without `--mine` still patches the shared build when every change since then is a script, with the same checks. `build --full`
 skips both.
+
+## Cleaning up build folders
+
+**When your test is done, clean up:** `stop NAME`, then `cleanup --by NAME`.
+
+**Private builds.** `private NAME [--from FOLDER] [--keep-hours 4]` makes `Builds/AgentPlay/_private_NAME`: hard links to the
+newest shared build (next to no disk space), real copies of `AgentPlay_Data/Managed` and the start-up lists, and `owner.json` (whose
+it is). Delete any other file before you write a new one, or you change the shared build. Start it with `start PLAYER --folder
+<that folder>`. A folder `_private_<name>` made by hand or by a script of yours is the same thing: `private NAME` takes it over, and
+so does the first `start` from it. **It is removed when its last player stops**; to fix and start again, `stop NAME --keep-hours 4`
+or `private NAME --keep-hours 4` (at most 72). Never write a test that only it can repeat.
+
+**Claims** (`agentplay_clean.py`, `Builds/AgentPlay/claims.json`). `build`, `start` and `private` note that your session uses a
+folder. `stop` and `cleanup` give back your own note only, never another agent's. A note without a command to its player for 4
+hours (`claimHours`) no longer counts, so a crashed agent holds nothing for ever. A folder is removed when no program runs from it
+and no note counts, renamed first and then deleted, never through a link or junction:
+
+| Folder | Removed by `build`, `start`, `stop` or `cleanup` when |
+| --- | --- |
+| `_private_*` | its last user said done; or nothing used or changed it for 4 hours |
+| `copies/copy-*` | its agent ran `cleanup`, or has two newer ones, or it is 6 hours old |
+| a shared build | it is not one of the two newest, and no copy or private build was made from it (the newest always stays) |
+
+`list` shows every build folder, who needs it and when it goes. **Videos, run folders and `_originals` are never removed by
+itself:** `list` and `cleanup` only show their size, and the user decides.
 
 **Room on the PC** (`agentplay_room.py`). `start` waits up to the local timeout (90 s by default, `--room-wait` can shorten it) for room and ends with exit 5 without it: at most
 `maxPlayers` games at once, which together use at most `gamesGraphicsShare` of the graphics card; the rest stays for the person at the PC. A game that Windows refuses

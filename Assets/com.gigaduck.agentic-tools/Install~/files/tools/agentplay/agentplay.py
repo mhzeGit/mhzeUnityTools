@@ -16,7 +16,9 @@ Project settings: tools/agentplay/agentplay.json; project commands: tools/agentp
   agentplay.py shot NAME --pos 1,2,3 --look 4,5,6 [--as hall]
   agentplay.py sheet NAME                      pack the player's pictures into contact sheets
   agentplay.py stop NAME | stop --all          quit players
-  agentplay.py list                            show builds and running players
+  agentplay.py list                            show builds (who needs each, when it goes), running players, sizes
+  agentplay.py private NAME [--keep-hours H]    a build folder of your own (_private_NAME), removed when your test is done
+  agentplay.py cleanup [--by NAME] [--dry-run]  at the end of your task: give your builds back, remove what nobody needs
   agentplay.py editor status|claim|release --by NAME   the one agent slot for editor Play Mode tests
 
   agentplay.py record NAME start|mark|snap|status|stop   record what the player sees (MP4 + captions + keyframes)
@@ -47,6 +49,7 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agentplay_clean
 import agentplay_copy
 import agentplay_schedule
 import agentplay_fit
@@ -329,17 +332,8 @@ def promote(stamp, info, files):
 
 
 def prune(keep):
-    """Deletes old builds, never one a player still runs from: Windows keeps only the files he has open, and the scenes he
-    loads later would come up empty (he falls out of the world)."""
-    used = {keep}
-    for run in RUNS.glob("*/build.txt"):
-        pid = instance_pid(run.parent)
-        if pid and pid_alive(pid, EXE):
-            used.add(run.read_text().strip())
-    builds = sorted(p for p in HOME.iterdir() if p.is_dir() and re.match(r"\d{8}-\d{6}-", p.name))
-    for old in builds[:-KEEP_BUILDS]:
-        if old.name not in used:
-            shutil.rmtree(old, ignore_errors=True)
+    """Deletes what nobody needs (agentplay_clean.py): never a build a player runs from or an agent has a claim on, never `keep`."""
+    agentplay_clean.tidy(keep=keep)
 
 
 def acquire_build_lock():
@@ -859,7 +853,7 @@ def make_light_copy(build, extras, files, mine, by, now=False):
     """Tries to serve --mine with a light copy of the newest build. True when it answered; False when a full build is needed."""
     began = time.time()
     old = read_manifest(build)
-    if old is None or not missing_from(old, files, mine):
+    if old is None or not missing_from(old, files, mine) or not agentplay_clean.claim(build, by):
         return False  # not these files are the reason to build (the scene list, for example)
     names = agentplay_copy.remember(by, mine, files, old)
     if (read_info(build) or {}).get("pinOverrides", {}) != PIN_OVERRIDES or not build.name.endswith("-" + stamp_of(extras, old)):
@@ -876,6 +870,8 @@ def make_light_copy(build, extras, files, mine, by, now=False):
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:  # never in the way of the build it stands in for
         print("no light copy (%s: %s), a full build is needed" % (type(error).__name__, str(error)[:200]), flush=True)
         return False
+    if not nothing:
+        agentplay_clean.claim(agentplay_copy.copies_dir() / info["name"], by)
     if nothing:
         print("NOTHING TO BUILD: %s. Use the newest build: start NAME" % nothing)
         return True
@@ -902,6 +898,7 @@ def scan_for_agent():
 def cmd_build(args):
     asked = time.time()
     agentplay_schedule.unplan(args.by)
+    agentplay_clean.tidy()
     PIN_OVERRIDES.clear()
     PIN_OVERRIDES.update(resolve_pins(args.pin))
     mine = own_paths(args.mine)
@@ -915,7 +912,7 @@ def cmd_build(args):
             if base and base != refused and share and mine:
                 # First try without queuing. Recheck each promotion outside the exclusive build lock.
                 extras, files = scan_for_agent()
-                if share_problem(base, extras, files, mine, pins=PIN_OVERRIDES) is None:
+                if share_problem(base, extras, files, mine, pins=PIN_OVERRIDES) is None and agentplay_clean.claim(base, args.by):
                     print_shared(base, files, mine)
                     return
                 if make_light_copy(base, extras, files, mine, args.by, now):
@@ -939,9 +936,11 @@ def build_locked(args, asked, mine, share, refused):
     compatible = current and ((read_info(current) or {}).get("pinOverrides") or {}) == PIN_OVERRIDES
     if compatible and same_inputs(current, extras, files) and not args.force:
         recorded = read_info(current)
+        agentplay_clean.claim(current, args.by)
         print("UP TO DATE " + (one_line(recorded) if recorded else current.name))
         return
     if current is not None and share and share_problem(current, extras, files, mine, asked, PIN_OVERRIDES) is None:
+        agentplay_clean.claim(current, args.by)
         print_shared(current, files, mine)
         return
     if mine and share and current is not None and current != refused:
@@ -953,6 +952,7 @@ def build_locked(args, asked, mine, share, refused):
     if compatible and not PIN_OVERRIDES and not args.full and not args.force and current != refused:
         name, reason = try_patch(current, files, stamp, args.by, began, inputs_at)
         if name is not None:
+            agentplay_clean.claim(HOME / name, args.by)
             print("PATCHED %s in %.1fs (code-only change: swapped Assembly-CSharp.dll, no Unity started)" % (name, time.time() - began))
             return
         if reason.startswith("compile failed"):
@@ -993,6 +993,7 @@ def full_build(args, current):
     agentplay_fit.remember(HOME / name)
     with contextlib.suppress(agentplay_copy.Refused):
         agentplay_copy.save_sources(HOME / name, files)  # what light copies of this build are compiled from
+    agentplay_clean.claim(HOME / name, args.by)
     print("BUILT %s in %.0fs, %d attempt(s) (%s)" % (name, time.time() - began, attempt, summary))
     print(one_line(info))
 
@@ -1311,10 +1312,22 @@ def start_player(name, *args, **kwargs):
         return launch_player(name, *args, **kwargs)
 
 
+def hold(build, name):
+    """Claims the build folder that player `name` starts from. A private build made by hand becomes this agent's."""
+    private = (agentplay_clean.key_of(build) or "").startswith(agentplay_clean.PRIVATE)
+    if not agentplay_clean.claim(build, name):
+        fail("%s is not there%s" % (build, ": a private build is removed when its last player stops. Make it again (private NAME), and keep "
+                                    "it with --keep-hours 4" if private else ": run agentplay.py build"), 2)
+    if private and not (build / agentplay_clean.OWNER).exists():
+        agentplay_clean.write_owner(build, name)
+
+
 def launch_player(name, scene="", headless=False, window=True, res="640x360", fps=0, scale=1.0, script=None,
                  timeout=180, require_current=False, audio=False, mine=None, user_input=False, idle_minutes=None, room_wait=None, folder_of_build=None):
     """Starts player NAME and waits for its boot answer. Returns the start record (dict). It starts from the newest shared build, or from
     the light copy `build --mine` made for the same agent, or from any player folder (`folder_of_build`)."""
+    if folder_of_build:
+        hold(Path(folder_of_build).resolve(), name)  # before the wait in the player queue: no clean-up takes it meanwhile
     for attempt in range(3):
         with agentplay_room.for_one_game(headless, room_wait, name) as place:
             build = Path(folder_of_build).resolve() if folder_of_build else latest_build()
@@ -1335,6 +1348,7 @@ def launch_player(name, scene="", headless=False, window=True, res="640x360", fp
             misfit = agentplay_fit.problem(build)
             if misfit:
                 fail(misfit, 2)
+            hold(build, name)
             folder = run_dir(name)
             pid = instance_pid(folder)
             if pid and pid_alive(pid, EXE):
@@ -1400,6 +1414,7 @@ def launch_player(name, scene="", headless=False, window=True, res="640x360", fp
         print("NOTE: " + note, file=sys.stderr, flush=True)
     if not audio:
         record["windowsSound"] = check_silent(proc)
+    agentplay_clean.tidy()  # now: what this player starts from is claimed and in use
     return record
 
 
@@ -1552,10 +1567,15 @@ def stop_one(name):
 def cmd_stop(args):
     if not args.all and not args.name:
         fail("name a player or pass --all")
+    agentplay_clean.check_keep(args.keep_hours)
     names = [p.name for p in RUNS.iterdir() if p.is_dir()] if args.all and RUNS.exists() else [args.name]
     for name in names:
+        pid = instance_pid(run_dir(name))
+        ran = bool(pid) and pid_alive(pid, EXE)
         print(stop_one(name))
-    agentplay_copy.prune()
+        if ran:  # its test is done; --all also stops others' players, whose builds stay theirs
+            agentplay_clean.stopped(name, args.keep_hours, own_only=args.all)
+    agentplay_clean.tidy()
 
 
 def cmd_list(args):
@@ -1580,6 +1600,7 @@ def cmd_list(args):
                     age = time.time() - int(parts[0])
                     state = "%s, %s, heartbeat %ds ago%s" % (state, parts[1] if len(parts) > 1 else "", age, " (STUCK?)" if age > STALE_HEARTBEAT else "")
             print("%s: %s" % (folder.name, state))
+    agentplay_clean.print_list()
 
 
 # ------------------------------------------------------------------ editor Play Mode claim
@@ -1736,6 +1757,7 @@ def main():
     p = sub.add_parser("stop")
     p.add_argument("name", nargs="?")
     p.add_argument("--all", action="store_true")
+    p.add_argument("--keep-hours", type=float, help="keep the player's private build this long for more tests (at most 72)")
     p.set_defaults(func=cmd_stop)
 
     sub.add_parser("list").set_defaults(func=cmd_list)
@@ -1758,6 +1780,7 @@ def main():
     p.set_defaults(func=agentplay_room.cmd_keeper)
 
     agentplay_schedule.register(sub)
+    agentplay_clean.register(sub)
     load_modules(sub)
     load_plugin(sub)
     args = parser.parse_args()
@@ -1821,7 +1844,7 @@ class Here:
             raise AttributeError(name) from None
 
 
-agentplay_copy.ap = agentplay_fit.ap = agentplay_room.ap = agentplay_schedule.ap = Here()
+agentplay_clean.ap = agentplay_copy.ap = agentplay_fit.ap = agentplay_room.ap = agentplay_schedule.ap = Here()
 
 if __name__ == "__main__":
     main()
