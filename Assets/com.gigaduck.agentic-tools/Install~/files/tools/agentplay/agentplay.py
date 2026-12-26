@@ -6,6 +6,8 @@ own save file. See Docs/AGENT_PLAY.md. Standard library only. Installed from the
 (com.gigaduck.agentic-tools, Install~/files/tools/agentplay): change it there, not in a project.
 Project settings: tools/agentplay/agentplay.json; project commands: tools/agentplay/agentplay_project.py.
 
+  agentplay.py plan --by NAME --minutes 3      announce/update while finishing, --cancel to withdraw. build --by NAME signals ready
+  agentplay.py coordination                    check approval before asking, shared schedule and player queue
   agentplay.py info [--files]                  newest build: age, commit, changes; exit 0 current, 3 stale, 2 none
   agentplay.py build --by NAME --mine PATH...  make YOUR changes testable, the quickest way that is right: SHARED (the newest build
                                                holds them), LIGHT COPY (only scripts changed: seconds, no Unity), or a full build
@@ -45,7 +47,8 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-import agentplay_copy  # these four lie beside this file
+import agentplay_copy
+import agentplay_schedule
 import agentplay_fit
 import agentplay_room
 import agentplay_sound
@@ -292,9 +295,19 @@ def make_info(stamp, summary, files, previous_build, began, attempts, built_by, 
 
 
 def write_text_atomic(path, text):
-    temp = path.with_suffix(path.suffix + ".tmp")
-    temp.write_text(text, encoding="utf-8")
-    os.replace(temp, path)
+    temp = path.with_suffix("." + uuid.uuid4().hex + ".tmp")
+    try:
+        temp.write_text(text, encoding="utf-8")
+        for retry in range(8):  # a short-lived Windows reader can prevent replacement
+            try:
+                os.replace(temp, path)
+                return
+            except PermissionError:
+                if retry == 7:
+                    raise
+                time.sleep(.02)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def promote(stamp, info, files):
@@ -344,12 +357,21 @@ def acquire_build_lock():
                 owner = int(BUILD_LOCK.read_text() or "0")
             except (OSError, ValueError):
                 owner = 0
-            if owner and not pid_alive(owner, "python"):
+            # New callers reach this only as head of the board. Also recover an interrupted legacy lock write.
+            try:
+                written = BUILD_LOCK.stat().st_mtime
+            except FileNotFoundError:
+                continue
+            if not owner and time.time() - written > 10:
+                BUILD_LOCK.unlink(missing_ok=True)
+                continue
+            if owner and not pid_alive(owner, "python", written):
                 BUILD_LOCK.unlink(missing_ok=True)
                 continue
             if not told:  # once: a line every few seconds only fills the waiting agent's context
                 print("waiting for another agent's build (pid %s)..." % owner, flush=True)
                 told = True
+            agentplay_schedule.check_cancelled()
             time.sleep(5)
 
 
@@ -501,7 +523,13 @@ def build_once(timeout):
 
 def cmd_shader_report(args):
     """Dry run: says how many shader variants a build would compile and which keywords cause them. Compiles none."""
-    acquire_build_lock()
+    with agentplay_schedule.request("shader-report", time.time(), shader=True) as row:
+        agentplay_schedule.turn(row, None)
+        with agentplay_schedule.exclusive(row), agentplay_schedule.unity_slot():
+            run_shader_report(args)
+
+
+def run_shader_report(args):
     try:
         report = HOME / "shader-report.txt"
         report.unlink(missing_ok=True)
@@ -523,7 +551,6 @@ def cmd_shader_report(args):
         print(report.read_text(encoding="utf-8")[:6000])
     finally:
         os.environ.pop("AGENTPLAY_SHADER_REPORT", None)
-        BUILD_LOCK.unlink(missing_ok=True)
 
 
 # ------------------------------------------------------------------ code-only changes, no Unity
@@ -866,93 +893,120 @@ def make_light_copy(build, extras, files, mine, by, now=False):
     return True
 
 
+def scan_for_agent():
+    # Ten simultaneous starts or joiners must still verify their own files, without ten competing tree walks.
+    with agentplay_room.slot("scan", 2):
+        return scan_sources()
+
+
 def cmd_build(args):
     asked = time.time()
+    agentplay_schedule.unplan(args.by)
+    PIN_OVERRIDES.clear()
     PIN_OVERRIDES.update(resolve_pins(args.pin))
     mine = own_paths(args.mine)
     share = not args.force and not args.full
     now = getattr(args, "now", False)
-    refused = None  # the build a light copy was refused for: patching it with even more changes would be refused as well
-    if mine and share and latest_build() is not None:  # his files may be in it already: then he need not even queue
-        build = latest_build()
-        extras, files = scan_sources()
-        if share_problem(build, extras, files, mine, pins=PIN_OVERRIDES) is None:
-            print_shared(build, files, mine)
-            return
-        if make_light_copy(build, extras, files, mine, args.by, now):
-            return
-        refused = build
-    if now:
-        fail("no copy possible right now (reason above)" if refused else "--now needs --mine <your files> and a build to copy", 3)
-    acquire_build_lock()
-    try:
-        current = latest_build()
-        inputs_at = time.time()  # everything saved before this moment is in the scan, so in the build made from it
-        extras, files = scan_sources()
-        stamp = stamp_of(extras, files)
-        if current is not None and same_inputs(current, extras, files) and not args.force:
-            recorded = read_info(current)
-            print("UP TO DATE " + (one_line(recorded) if recorded else current.name))
-            return
-        if current is not None and share and share_problem(current, extras, files, mine, asked, PIN_OVERRIDES) is None:
-            print_shared(current, files, mine)
-            return
-        if mine and share and current is not None and current != refused:
-            # Somebody else's full build has just ended: it does not hold these files, but it may serve as the base of a light copy.
-            if make_light_copy(current, extras, files, mine, args.by):
-                return
-            refused = current
-        began = time.time()
-        if current is not None and not args.full and not args.force and current != refused:
-            name, reason = try_patch(current, files, stamp, args.by, began, inputs_at)
-            if name is not None:
-                print("PATCHED %s in %.1fs (code-only change: swapped Assembly-CSharp.dll, no Unity started)" % (name, time.time() - began))
-                return
-            if reason.startswith("compile failed"):
-                fail("%s\nFix the compile errors (or wait for the other agent's edit to land) and run build again." % reason)
-            print("full build needed: " + reason, flush=True)
-        size = re.search(r"(\d+)MB", str((read_info(current) or {}).get("unity"))) if current is not None else None
-        no_disk = agentplay_room.disk_problem(int(size.group(1)) / 1024 if size else 3)
-        if no_disk:
-            fail(no_disk)
-        attempt = 0
+    refused = None
+    with contextlib.ExitStack() as stack:
+        row = None
         while True:
-            attempt += 1
-            inputs_at = time.time()
-            stamp, summary, errors, files = build_once(args.timeout)
-            if stamp is not None:
+            base = latest_build()
+            if base and base != refused and share and mine:
+                # First try without queuing. Recheck each promotion outside the exclusive build lock.
+                extras, files = scan_for_agent()
+                if share_problem(base, extras, files, mine, pins=PIN_OVERRIDES) is None:
+                    print_shared(base, files, mine)
+                    return
+                if make_light_copy(base, extras, files, mine, args.by, now):
+                    return
+                refused = base
+            if now:
+                fail("no copy possible right now (reason above)" if refused else "--now needs --mine <your files> and a build to copy", 3)
+            if row is None:
+                row = stack.enter_context(agentplay_schedule.request(args.by, asked))
+            if agentplay_schedule.turn(row, base):
                 break
-            if not errors or attempt > args.retries:
-                detail = ("\nCompile errors in the working tree:\n  " + "\n  ".join(errors)) if errors else ""
-                note = "\nThe newest working build is still there: " + current.name if current is not None else ""
-                fail("build failed after %.0fs: %s%s%s" % (time.time() - began, summary, detail, note))
-            # Several agents share the tree, so these are usually somebody's edit in progress. Wait for it to land.
-            print("build errors (attempt %d of %d), usually an edit in progress; retrying in %ds:\n  %s"
-                  % (attempt, args.retries + 1, args.retry_wait, errors[0][:300]), flush=True)
-            time.sleep(args.retry_wait)
-        save_compile_command(STAGE)
-        made = make_info(stamp, summary, files, current, began, attempt, args.by, inputs_at)
-        if PIN_OVERRIDES:
-            made["pinOverrides"] = dict(PIN_OVERRIDES)  # not what the working tree pins: say so wherever the build is read
-        name, info = promote(stamp, made, files)
-        agentplay_fit.remember(HOME / name)
-        with contextlib.suppress(agentplay_copy.Refused):
-            agentplay_copy.save_sources(HOME / name, files)  # what light copies of this build are compiled from
-        print("BUILT %s in %.0fs, %d attempt(s) (%s)" % (name, time.time() - began, attempt, summary))
-        print(one_line(info))
-    finally:
-        BUILD_LOCK.unlink(missing_ok=True)
+        with agentplay_schedule.exclusive(row):
+            build_locked(args, asked, mine, share, refused)
+
+
+def build_locked(args, asked, mine, share, refused):
+    current = latest_build()
+    inputs_at = time.time()  # everything saved before this moment is in the scan, so in the build made from it
+    extras, files = scan_sources()
+    stamp = stamp_of(extras, files)
+    compatible = current and ((read_info(current) or {}).get("pinOverrides") or {}) == PIN_OVERRIDES
+    if compatible and same_inputs(current, extras, files) and not args.force:
+        recorded = read_info(current)
+        print("UP TO DATE " + (one_line(recorded) if recorded else current.name))
+        return
+    if current is not None and share and share_problem(current, extras, files, mine, asked, PIN_OVERRIDES) is None:
+        print_shared(current, files, mine)
+        return
+    if mine and share and current is not None and current != refused:
+        # Somebody else's full build has just ended: it does not hold these files, but it may serve as the base of a light copy.
+        if make_light_copy(current, extras, files, mine, args.by):
+            return
+        refused = current
+    began = time.time()
+    if compatible and not PIN_OVERRIDES and not args.full and not args.force and current != refused:
+        name, reason = try_patch(current, files, stamp, args.by, began, inputs_at)
+        if name is not None:
+            print("PATCHED %s in %.1fs (code-only change: swapped Assembly-CSharp.dll, no Unity started)" % (name, time.time() - began))
+            return
+        if reason.startswith("compile failed"):
+            fail("%s\nFix the compile errors (or wait for the other agent's edit to land) and run build again." % reason)
+        print("full build needed: " + reason, flush=True)
+    agentplay_schedule.gather()
+    with agentplay_schedule.unity_slot():
+        full_build(args, current)
+
+
+def full_build(args, current):
+    began = time.time()
+    size = re.search(r"(\d+)MB", str((read_info(current) or {}).get("unity"))) if current is not None else None
+    no_disk = agentplay_room.disk_problem(int(size.group(1)) / 1024 if size else 3)
+    if no_disk:
+        fail(no_disk)
+    attempt = 0
+    while True:
+        attempt += 1
+        inputs_at = time.time()
+        stamp, summary, errors, files = build_once(args.timeout)
+        if stamp is not None:
+            break
+        if not errors or attempt > args.retries:
+            agentplay_schedule.failed(inputs_at, summary)
+            detail = ("\nCompile errors in the working tree:\n  " + "\n  ".join(errors)) if errors else ""
+            note = "\nThe newest working build is still there: " + current.name if current is not None else ""
+            fail("build failed after %.0fs: %s%s%s" % (time.time() - began, summary, detail, note))
+        # Several agents share the tree, so these are usually somebody's edit in progress. Wait for it to land.
+        print("build errors (attempt %d of %d), usually an edit in progress; retrying in %ds:\n  %s"
+              % (attempt, args.retries + 1, args.retry_wait, errors[0][:300]), flush=True)
+        time.sleep(args.retry_wait)
+    save_compile_command(STAGE)
+    made = make_info(stamp, summary, files, current, began, attempt, args.by, inputs_at)
+    if PIN_OVERRIDES:
+        made["pinOverrides"] = dict(PIN_OVERRIDES)  # not what the working tree pins: say so wherever the build is read
+    name, info = promote(stamp, made, files)
+    agentplay_fit.remember(HOME / name)
+    with contextlib.suppress(agentplay_copy.Refused):
+        agentplay_copy.save_sources(HOME / name, files)  # what light copies of this build are compiled from
+    print("BUILT %s in %.0fs, %d attempt(s) (%s)" % (name, time.time() - began, attempt, summary))
+    print(one_line(info))
 
 
 def cmd_info(args):
     """Is the newest build usable right now? Exit 0 = matches the working tree, 3 = stale (lists what differs), 2 = no build."""
+    agentplay_schedule.summary()
     build = latest_build()
     if build is None:
         print("NO BUILD: run agentplay.py build")
         sys.exit(2)
     info = read_info(build)
     print(one_line(info) if info else "%s (made before build records existed)" % build.name)
-    extras, files = scan_sources()
+    extras, files = scan_for_agent()
     if same_inputs(build, extras, files):
         print("STATUS: CURRENT - the build matches the working tree; start your own player from it, do not rebuild")
         overrides = (read_info(build) or {}).get("pinOverrides")
@@ -993,6 +1047,7 @@ def cmd_info(args):
 # ------------------------------------------------------------------ background jobs
 
 JOBS = HOME / "bg"
+ACTIVE_JOB = None
 
 
 def job_file(job):
@@ -1002,6 +1057,11 @@ def job_file(job):
 
 
 def start_job(job):
+    with agentplay_room.locked(job_file(job).with_suffix(".lock")):
+        launch_job(job)
+
+
+def launch_job(job):
     """`--bg JOB`: the same command, detached, so it outlives an agent's tool call (a full build can take longer than any
     tool's time limit); its output and a last line `[agentplay exit N]` go to JOB.txt, which `wait JOB` reads."""
     path = job_file(job)
@@ -1022,6 +1082,7 @@ def start_job(job):
         elif not a.startswith("--bg="):
             argv.append(a)
     path.parent.mkdir(parents=True, exist_ok=True)
+    path.with_suffix(".cancel").unlink(missing_ok=True)
     path.with_suffix(".seen").unlink(missing_ok=True)
     env = dict(os.environ, AGENTPLAY_JOB=job, PYTHONIOENCODING="utf-8")
     env.setdefault("AGENTPLAY_AGENT", agentplay_copy.agent_id())  # detached from its session, it still works for the same agent
@@ -1032,6 +1093,15 @@ def start_job(job):
     pidf.write_text("%d %s" % (proc.pid, exe))
     print("STARTED job %s (pid %d): %s\nWait for it: python tools/agentplay/agentplay.py wait %s   (blocks up to 9 min a call: "
           "give the call a 10 min timeout and call again until it prints ENDED)" % (job, proc.pid, " ".join(argv), job))
+
+
+def cmd_cancel(args):
+    path = job_file(args.job)
+    with agentplay_room.locked(path.with_suffix(".lock")):
+        if not path.exists():
+            fail("unknown job " + args.job, 2)
+        path.with_suffix(".cancel").touch()
+    print("Cancellation requested for queued work only. Already running builds and games are left alone.")
 
 
 def job_code(data):
@@ -1056,9 +1126,14 @@ def cmd_wait(args):
     except (OSError, ValueError):
         pid, exe = 0, None
     deadline = time.time() + max(0, args.max)
+    data = b""
+    code = None
     while True:
-        data = path.read_bytes()
-        code = job_code(data)
+        if path.stat().st_size != len(data):
+            with path.open("rb") as log:
+                log.seek(len(data))
+                data += log.read()
+            code = job_code(data[-256:])
         if code is not None:
             break
         if pid and not pid_alive(pid, exe):
@@ -1068,7 +1143,7 @@ def cmd_wait(args):
             break
         if time.time() >= deadline:
             break
-        time.sleep(3)
+        time.sleep(min(3, max(0, deadline - time.time())))
     seen.write_text(str(len(data)))
     lines = data[start:].decode("utf-8", errors="replace").splitlines()
     cap = args.lines if args.lines is not None else (100 if code is not None else 15)
@@ -1097,7 +1172,7 @@ def job_started(path):
 
 # ------------------------------------------------------------------ instances
 
-def pid_alive(pid, program=None):
+def pid_alive(pid, program=None, born_before=None):
     """Asks Windows directly: spawning tasklist in a poll loop is slow and flashes console windows.
     Windows reuses process ids, so with `program` (an exe name) the id must also belong to that program:
     a stale pid file must never make a long-dead player or build look alive."""
@@ -1114,6 +1189,12 @@ def pid_alive(pid, program=None):
         code = ctypes.c_ulong()
         if not (kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value == 259):  # STILL_ACTIVE
             return False
+        if born_before is not None:  # a recycled Python PID must not inherit a ticket
+            created, end, kernel, user = (ctypes.c_ulonglong() for _ in range(4))
+            if kernel32.GetProcessTimes(ctypes.c_void_p(handle), ctypes.byref(created), ctypes.byref(end),
+                                        ctypes.byref(kernel), ctypes.byref(user)):
+                if created.value / 1e7 - 11644473600 > born_before + .05:
+                    return False
         if program is None:
             return True
         size = ctypes.c_ulong(1024)
@@ -1219,64 +1300,75 @@ def no_error_windows():
         kernel32.SetErrorMode(before)
 
 
-def start_player(name, scene="", headless=False, window=True, res="640x360", fps=0, scale=1.0, script=None,
-                 timeout=180, require_current=False, audio=False, mine=None, user_input=False, idle_minutes=None, room_wait=90, folder_of_build=None):
+def start_player(name, *args, **kwargs):
+    # Reserve before choosing a build or touching the old run. A queued start rechecks the latest inputs on admission.
+    folder = run_dir(name)
+    with agentplay_room.locked(HOME / "_room" / ("launch-" + name.lower() + ".lock"), wait=False) as mine:
+        pid = instance_pid(folder)
+        if not mine or (pid and pid_alive(pid, EXE)):
+            fail("player '%s' is already starting or running" % name)
+        agentplay_schedule.unplan(name)
+        return launch_player(name, *args, **kwargs)
+
+
+def launch_player(name, scene="", headless=False, window=True, res="640x360", fps=0, scale=1.0, script=None,
+                 timeout=180, require_current=False, audio=False, mine=None, user_input=False, idle_minutes=None, room_wait=None, folder_of_build=None):
     """Starts player NAME and waits for its boot answer. Returns the start record (dict). It starts from the newest shared build, or from
     the light copy `build --mine` made for the same agent, or from any player folder (`folder_of_build`)."""
-    build = Path(folder_of_build).resolve() if folder_of_build else latest_build()
-    if build is None or not (build / EXE).exists():
-        fail("no build yet: run agentplay.py build" if not folder_of_build else "no player in %s" % build, 2)
-    private = not LATEST.exists() or build.name != LATEST.read_text(encoding="utf-8").strip()  # a folder of the agent's own, not the shared build
-    names = own_paths(mine)
-    extras, files = scan_sources()
-    current = same_inputs(build, extras, files)
-    copy = note = None
-    if not current and not private:
-        build, copy, note = agentplay_copy.choose(name, names, files, build, lambda n: share_problem(build, extras, files, n) is None)
-    if require_current and not current:
-        fail(f"build {build.name} is stale: run agentplay.py build" + (" (a light copy never matches the whole tree: use --mine <your files> instead)" if copy else ""), 2)
-    problem = share_problem(build, extras, files, names) if names and not current and copy is None else None
-    if problem:
-        fail("build %s cannot test your files (%s): run agentplay.py build --mine <your files>" % (build.name, problem), 2)
-    misfit = agentplay_fit.problem(build)
-    if misfit:
-        fail(misfit, 2)
-    folder = run_dir(name)
-    pid = instance_pid(folder)
-    if pid and pid_alive(pid, EXE):
-        fail("player '%s' is already running (pid %d)" % (name, pid))
-    if folder.exists():
-        for hook in BEFORE_CLEAN:
-            hook(folder)
-        shutil.rmtree(folder)  # a run folder is one session: pictures from the last one are gone
-    folder.mkdir(parents=True)
-    width, height = res.lower().split("x")
-    cmd = [str(build / EXE), "-agent", name, "-agent-out", str(folder),
-           "-agent-fps", str(fps), "-agent-scale", str(scale),
-           "-logFile", str(folder / "player.log"),
-           "-screen-fullscreen", "0", "-screen-width", width, "-screen-height", height,
-           "-silent-crashes"]  # no crash window on the screen of the person at the PC: the answer below says it in one line
-    # A real window by default: the game draws to a real screen exactly as for a player (overlay UI, the presented frame,
-    # its frame pacing). Batch mode draws no screen at all, so overlay UI never appears in pictures or videos.
-    if headless or not window:
-        cmd.append("-batchmode")
-    if headless:
-        cmd.append("-nographics")
-    if audio:
-        cmd.append("-agent-audio")  # agent players are silent without it (AgentPlayOps, Silencer)
-    if user_input:
-        cmd.append("-agent-user-input")  # without it a player ignores the real mouse, keyboard and gamepads (AgentPlayHandsOff)
-    startupinfo = None
-    if os.name == "nt" and window and not headless:
-        startupinfo = subprocess.STARTUPINFO()
-        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        startupinfo.wShowWindow = 4  # SW_SHOWNOACTIVATE: a real window that does not take the keyboard focus
-    if scene:
-        cmd += ["-agent-scene", scene]
-    if script:
-        cmd += ["-agent-script", str(Path(script).resolve())]
     for attempt in range(3):
-        with agentplay_room.for_one_game(headless, room_wait) as place:
+        with agentplay_room.for_one_game(headless, room_wait, name) as place:
+            build = Path(folder_of_build).resolve() if folder_of_build else latest_build()
+            if build is None or not (build / EXE).exists():
+                fail("no build yet: run agentplay.py build" if not folder_of_build else "no player in %s" % build, 2)
+            private = bool(folder_of_build) and build != latest_build()  # a folder of the agent's own, not the shared build
+            names = own_paths(mine)
+            extras, files = scan_for_agent()
+            current = same_inputs(build, extras, files)
+            copy = note = None
+            if not current and not private:
+                build, copy, note = agentplay_copy.choose(name, names, files, build, lambda n: share_problem(build, extras, files, n) is None)
+            if require_current and not current:
+                fail(f"build {build.name} is stale: run agentplay.py build" + (" (a light copy never matches the whole tree: use --mine <your files> instead)" if copy else ""), 2)
+            problem = share_problem(build, extras, files, names) if names and not current and copy is None else None
+            if problem:
+                fail("build %s cannot test your files (%s): run agentplay.py build --mine <your files>" % (build.name, problem), 2)
+            misfit = agentplay_fit.problem(build)
+            if misfit:
+                fail(misfit, 2)
+            folder = run_dir(name)
+            pid = instance_pid(folder)
+            if pid and pid_alive(pid, EXE):
+                fail("player '%s' is already running (pid %d)" % (name, pid))
+            if folder.exists():
+                for hook in BEFORE_CLEAN:
+                    hook(folder)
+                shutil.rmtree(folder)  # a run folder is one session: pictures from the last one are gone
+            folder.mkdir(parents=True)
+            width, height = res.lower().split("x")
+            cmd = [str(build / EXE), "-agent", name, "-agent-out", str(folder),
+                   "-agent-fps", str(fps), "-agent-scale", str(scale),
+                   "-logFile", str(folder / "player.log"),
+                   "-screen-fullscreen", "0", "-screen-width", width, "-screen-height", height,
+                   "-silent-crashes"]  # no crash window on the screen of the person at the PC: the answer below says it in one line
+            # A real window by default: the game draws to a real screen exactly as for a player (overlay UI, the presented frame,
+            # its frame pacing). Batch mode draws no screen at all, so overlay UI never appears in pictures or videos.
+            if headless or not window:
+                cmd.append("-batchmode")
+            if headless:
+                cmd.append("-nographics")
+            if audio:
+                cmd.append("-agent-audio")  # agent players are silent without it (AgentPlayOps, Silencer)
+            if user_input:
+                cmd.append("-agent-user-input")  # without it a player ignores the real mouse, keyboard and gamepads (AgentPlayHandsOff)
+            startupinfo = None
+            if os.name == "nt" and window and not headless:
+                startupinfo = subprocess.STARTUPINFO()
+                startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                startupinfo.wShowWindow = 4  # SW_SHOWNOACTIVATE: a real window that does not take the keyboard focus
+            if scene:
+                cmd += ["-agent-scene", scene]
+            if script:
+                cmd += ["-agent-script", str(Path(script).resolve())]
             with no_error_windows():
                 proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, startupinfo=startupinfo,
                                         creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
@@ -1295,8 +1387,6 @@ def start_player(name, scene="", headless=False, window=True, res="640x360", fps
             fail("the graphics card has no memory for another game (Direct3D 12 was refused three times), so its pictures would be black: "
                  "stop your idle players or try again later", 5)
         print("the graphics card's memory is full, so the game was ended and starts again", file=sys.stderr, flush=True)
-        for old in ("inbox", "outbox"):
-            shutil.rmtree(folder / old, ignore_errors=True)
         time.sleep(5)
     agentplay_room.track(folder, 0 if user_input else agentplay_room.setting("idleMinutes", 30) if idle_minutes is None else idle_minutes)
     agentplay_room.ensure_keeper()
@@ -1510,7 +1600,16 @@ def read_claim():
 
 
 def cmd_editor(args):
-    HOME.mkdir(parents=True, exist_ok=True)
+    with agentplay_room.locked(HOME / "_room" / "editor.lock"):
+        editor_action(args)
+
+
+def editor_action(args):
+    if args.action != "release" and not agentplay_schedule.controls()["allowEditor"]:
+        if args.action == "status":
+            print("DISABLED")
+            return
+        fail("editor Play Mode disabled by user: use the standalone player", 4)
     claim = read_claim()
     if args.action == "status":
         print("FREE" if claim is None else "CLAIMED by %s until %s (%s)" % (
@@ -1524,6 +1623,7 @@ def cmd_editor(args):
                  % (claim["by"], time.strftime("%H:%M:%S", time.localtime(claim["until"]))), 4)
         until = time.time() + args.minutes * 60
         write_text_atomic(EDITOR_CLAIM, json.dumps({"by": args.by, "why": args.why or "", "since": int(time.time()), "until": int(until)}))
+        agentplay_schedule.unplan(args.by)
         print("CLAIMED editor Play Mode for %s until %s (Play Mode is muted meanwhile); renew with the same command, "
               "release when done"
               % (args.by, time.strftime("%H:%M:%S", time.localtime(until))))
@@ -1544,6 +1644,10 @@ def main():
     parser.add_argument("--bg", metavar="JOB", help="run the command detached, output in Builds/AgentPlay/bg/JOB.txt; then "
                         "`wait JOB` (for commands longer than your tool's time limit: a full build, a full deep test)")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("cancel", help="withdraw your waiting --bg JOB without killing any process")
+    p.add_argument("job")
+    p.set_defaults(func=cmd_cancel)
 
     p = sub.add_parser("wait", help="block until a --bg job ends (at most --max s); print what it wrote since the last wait")
     p.add_argument("job")
@@ -1598,7 +1702,7 @@ def main():
                    "copy; refused when its DLL does not fit its data (agentplay_fit.py)")
     p.add_argument("--idle-minutes", type=float, help="end the game after this long without a command (agentplay.json idleMinutes, "
                    "else 30; 0: never)")
-    p.add_argument("--room-wait", type=float, default=90, help="seconds to wait when the PC has no room for one more game")
+    p.add_argument("--room-wait", type=float, help="shorter player queue deadline in seconds (local limit defaults to 90)")
     p.add_argument("--script", help="JSON file with a list of commands to run after boot")
     p.add_argument("--timeout", type=int, default=180)
     p.set_defaults(func=cmd_start)
@@ -1653,13 +1757,15 @@ def main():
     p.add_argument("--every", type=float, default=20)
     p.set_defaults(func=agentplay_room.cmd_keeper)
 
+    agentplay_schedule.register(sub)
     load_modules(sub)
     load_plugin(sub)
     args = parser.parse_args()
     if args.bg:
         start_job(args.bg)
         return
-    job = os.environ.pop("AGENTPLAY_JOB", None)  # popped: tools this job starts are not the job
+    global ACTIVE_JOB
+    job = ACTIVE_JOB = os.environ.pop("AGENTPLAY_JOB", None)  # popped: tools this job starts are not the job
     if not job:
         args.func(args)
         return
@@ -1715,7 +1821,7 @@ class Here:
             raise AttributeError(name) from None
 
 
-agentplay_copy.ap = agentplay_fit.ap = agentplay_room.ap = Here()
+agentplay_copy.ap = agentplay_fit.ap = agentplay_room.ap = agentplay_schedule.ap = Here()
 
 if __name__ == "__main__":
     main()

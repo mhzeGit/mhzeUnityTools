@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.18.0 - 2026-12-26
+
+- Agent Play now gathers nearby requests for one full build and admits players in arrival order. Use `plan` while finishing and `coordination` for live status. Tools > Agentic Tools > Agent Play controls local limits, editor access and routine test approval. Fast Play agents pass their claim name as `by` for play and stop.
+
 ## 1.17.0 - 2026-12-24
 
 - `build --mine PATH... --now`: an own playable copy at once, never waiting for a build and never starting Unity. A true light copy when that is

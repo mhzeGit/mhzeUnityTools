@@ -13,6 +13,14 @@ the check is of the sound itself and the person agreed; start players only with 
 use editor Play Mode only under the claim, which mutes it. In doubt, ask Windows: `agentplay.py sound` must list every player
 as muted. A check of the sound records it (`record --sound`, a Content Studio take, `AudioRenderer`), it never plays it.
 
+## Coordinate before you test
+
+When your changes will need a player, announce a realistic estimate while finishing with
+`python tools/agentplay/agentplay.py plan --by NAME --minutes N`. Use the same unique tool-task name throughout.
+Repeat to revise, or `plan --by NAME --cancel` if you stop, hand off or will not build. This only announces intent.
+When ready, check `agentplay.py coordination` for the current policy and schedule. Apply rule 3 before building or playing.
+The ordinary `build --by NAME --mine PATH...` signals readiness and withdraws your plan. Let the command wait for you.
+
 ## Policy: four rules
 
 ### 1. Editor Play Mode when Unity is free; otherwise the standalone player
@@ -20,18 +28,18 @@ as muted. A check of the sound records it (`record --sound`, a Content Studio ta
 The shared editor's Play Mode (entered only with `fast_play`, see *Editor Play Mode* below, then the project's editor-only
 test tools) is open to **one agent at a time**, and only when both checks below pass. Other agent sessions that are open,
 editing or finished do not matter: only an agent that is testing in the editor right now does, and it holds the claim. Check,
-right before you test:
+right before you test, only if `coordination` allows the editor and project rules permit it:
 
-1. **Unity is not busy.** `fast_play` with `action: "status"` (never call it bare: it starts Play Mode) says not
+1. **Unity is not busy.** `fast_play` with `action: "status"` (always specify the action) says not
    playing; the editor is not compiling or importing (`mcpforunity://editor/state`); and no person is at the controls (no
    keyboard or mouse input in the last minute: [`UNITY_PITFALLS.md`](UNITY_PITFALLS.md); a person playing always wins).
 2. **No other agent is testing in the editor: you get the claim.** `python tools/agentplay/agentplay.py editor claim --by <tool>-<task-slug> --why "<what you test>"`.
-   It fails (exit 4) only while another agent is testing in the editor: then use the standalone player, do not wait for it.
+   It fails (exit 4) when disabled or held by another agent: then use the standalone player, do not wait for it.
    An agent that finished testing has released its claim, so it never blocks you; a claim nobody renews (a crashed or stopped
    agent) expires after 15 minutes by itself. Run the same command again to renew it during a long test.
 
 If any condition fails, test in **your own standalone player** (rule 4). While you hold the claim: one batched test session, as
-in rule 2; never save a scene or prefab from Play Mode; then stop Play Mode (`fast_play` `action: "stop"`), undo test side
+in rule 2; never save a scene or prefab from Play Mode; then stop Play Mode (`fast_play` with `action: "stop", by: "NAME"`), undo test side
 effects (saves, counters, settings the test changed), and **always** run `agentplay.py editor release --by <same name>` as
 soon as the test session ends, also when it failed, so you never block another agent. Hold the claim only while you test,
 never while you implement or fix: a retest claims again (rule 1 checks again).
@@ -66,7 +74,11 @@ ask whether to test and do not pretend: write the check list you would have run 
 default; [`AGENT_PLAY.md`](../AGENT_PLAY.md)). Keep it on while you test, so the video shows what a player would see; aim it
 with `attention {focus: ...}` at what your check is about; turn it off only for fixed-camera pictures, and back on after.
 
-### 3. Ask the user once per task
+### 3. Check approval once per task
+
+- Follow the user's explicit answer first. If `coordination` reports PREAPPROVED, run routine scoped silent checks without
+  asking. This never authorizes sound, broader scope, unsafe editor use or changing preferences. Agents must leave the user's
+  controls alone. Otherwise follow the ask-first default below. Cancel the plan when the user chooses to test personally.
 
 - When the implementation is done and before you build, ask once whether to test: say what you would check and what it costs (the
   newest build is `CURRENT` so no wait, or a rebuild of about the time the last record shows). Offer: test everything, test only X,
@@ -74,12 +86,11 @@ with `attention {focus: ...}` at what your check is about; turn it off only for 
 - The answer holds for the whole task. Fixing what a failed run found, retesting, extra checks of the same work: no new question.
   Ask again only when you start fixing a **new, different issue** that the earlier answer did not cover.
 - If the task text already says to test, or not to, that is the answer: do not ask.
-- If the user tests it, say so in your final message and in the virtual commit description ("tests: user tests manually"). If there
-  is nobody to ask, run the one batched test for player-visible or gameplay changes, and say that you did.
+- If the user tests it, say so in your final message and in the virtual commit description ("tests: user tests manually"). If you need approval and cannot ask, report the pending checks under **Not run**.
 
 ### 4. Your light copy or the shared build, one player each
 
-1. Run `python tools/agentplay/agentplay.py info` first (or read `Builds/AgentPlay/latest.json`, which needs no scan). It prints when
+1. Use the latest record in `coordination` for timing. For an exact diff use `info --mine PATH...`. It prints when
    the newest build was made and how long it took, its Git commit, the uncommitted paths and what changed against the previous
    build, then `CURRENT` (it matches the working tree) or `STALE` with the exact files that changed since it was built.
 2. Build with `build --by <your name> --mine <every file or folder you changed>`, then `start NAME --mine <the same>`. It picks the
@@ -133,19 +144,9 @@ disabled**, which is dramatically faster, and restores the original Enter Play M
   and not `EditorApplication.isPlaying = true` with default settings. That path does a full domain and scene reload.
 - **Do it one of these ways instead:**
   - **An agent holding the rule 1 claim:** the MCP custom tool **`fast_play`** (from this package, `Gigaduck.AgenticTools.Mcp`,
-    compiled in when MCP for Unity is installed) with `action: "play"` to enter, `action: "stop"` to exit and `action: "status"`
+    compiled in when MCP for Unity is installed) with `action: "play", by: "NAME"` to enter, `action: "stop", by: "NAME"` to exit and `action: "status"`
     to inspect. It sets the fast options, mirrors the Fast Play toolbar state, and restores the originals on exit.
-  - In the editor, the toolbar **Fast** button (top toolbar, right side) enters and **Stop** exits.
-  - From an agent script, set the fast options first, then start Play Mode, and restore them after Play Mode ends:
-
-    ```csharp
-    var origEnabled = EditorSettings.enterPlayModeOptionsEnabled;
-    var origOptions = EditorSettings.enterPlayModeOptions;
-    EditorSettings.enterPlayModeOptionsEnabled = true;
-    EditorSettings.enterPlayModeOptions =
-        EnterPlayModeOptions.DisableDomainReload | EnterPlayModeOptions.DisableSceneReload;
-    EditorApplication.isPlaying = true;
-    ```
+  - The toolbar Fast button is for the person using Unity. Agents must use the claimed MCP path above.
 
 - If the Fast button is unavailable (something already started Play Mode the normal way), stop Play Mode, return to Edit Mode,
   and re-enter with Fast Play before testing. Stop Fast Play and confirm the original Enter Play Mode settings are restored when

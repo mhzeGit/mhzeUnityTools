@@ -1,12 +1,44 @@
 # Agent play: test the game without the Unity editor
 
 Agents test in their own standalone player, so several can run at once while the shared editor stays free. The policy (editor
-Play Mode only under the claim, few big tests, ask once, one shared build) is in [`TESTING.md`]({{DOCS_TO_RULES}}/TESTING.md).
+Play Mode only under the claim, few big tests, local approval, one shared build) is in [`TESTING.md`]({{DOCS_TO_RULES}}/TESTING.md).
 Everything goes through `python tools/agentplay/agentplay.py` (Windows, Python 3.9+, Unity installed by the Hub). The player side
 comes from the Agentic Tools package: `AgentPlayBuild` (builds the player with the `AGENT_PLAY` define), `AgentPlayShaders`
 (a dry-run shader variant report; the build keeps every variant) and the `AgentPlayHarness` command server compiled into that player.
 
-## Quick recipes (read this first)
+## Coordinate tests
+
+1. While finishing changes that will need testing, run `python tools/agentplay/agentplay.py plan --by NAME --minutes 3`
+   with your estimate and a unique tool-task name. Run it again to update or use `plan --by NAME --cancel` if plans change.
+   This command prints the shared schedule and never starts a build or game. Estimates expire at their announced time.
+2. At test time use `coordination` for current policy, latest build time, plans, ready agents, active build, games and queue.
+   Follow an explicit user decision. Otherwise ASK once per task unless PREAPPROVED for routine silent checks.
+   Sound always needs separate permission. Editor access also requires idle Unity, project permission and an exclusive
+   `editor claim --by NAME`. Pass the same `by` to MCP `fast_play` for play and stop. Always release afterwards.
+3. When ready, use the ordinary `build --by NAME --mine PATH...`. This also clears your plan, as do starting a player and
+   claiming the editor. If you need no build, cancel the estimate. Reuse and light copies can finish immediately.
+   Only a full build waits for nearby estimates, until all are ready or the last eligible estimate expires. No nearby
+   estimate means no delay. The cutoff is fixed at the first ready request plus the local window (default 300 seconds).
+   A later estimate cannot push it back. Every joiner checks the published files before relying on that build.
+4. Use `start NAME --mine PATH...` and stop your player when done. All launch paths use the same first-come queue,
+   including jobs, learning, deep tests and Studio. The queue reports position, reason and timeout. Slot availability has
+   no predictable time. For long waits use `--bg JOB` then `wait JOB`. To withdraw your own waiting job use `cancel JOB`.
+   This leaves running builds and games alone. Never poll the lock.
+
+### Local controls
+
+Open **Tools > Agentic Tools > Agent Play** and press **Apply settings** after editing. The panel shows the schedule
+for this checkout, including recent completion or failure, plus live players and their queue. The player cap defaults to
+the project's `maxPlayers`. Lowering it leaves running games alone. The queue deadline defaults to 90 seconds from
+arrival. Both apply to waiting requests. A build uses no player slot. Disabling batching releases a gathering build.
+Disabling editor access blocks new claims and MCP entry, while the owner can still stop and release. Routine silent
+test preapproval is off by default and changes the agent's ask-first instructions, never the user's explicit answer.
+
+Preferences live in ignored `Builds/AgentPlay/_room/settings.json` at the main checkout. Standard linked worktrees
+share these limits, player reservations and a full-build lock. Each checkout keeps its own plans, source verification
+and output so work on a different branch cannot supply an unrelated player. No background coordinator is required.
+
+## Quick recipes
 
 One line of commands is the whole job: each command starts and stops its own standalone player (no editor claim, the editor
 may be open), records one video and ends with a `VIEW` link (the report and video on the dashboard; the phone link when it is
@@ -321,7 +353,7 @@ once. The shared build is never written to and `latest.txt` does not change.
 `build` without `--mine` still patches the shared build when every change since then is a script, with the same checks. `build --full`
 skips both.
 
-**Room on the PC** (`agentplay_room.py`). `start` waits up to 90 s (`--room-wait`) for room and ends with exit 5 without it: at most
+**Room on the PC** (`agentplay_room.py`). `start` waits up to the local timeout (90 s by default, `--room-wait` can shorten it) for room and ends with exit 5 without it: at most
 `maxPlayers` games at once, which together use at most `gamesGraphicsShare` of the graphics card; the rest stays for the person at the PC. A game that Windows refuses
 Direct3D 12 because the card is full would draw only black: it is ended and started again. A player without a command for `idleMinutes`
 ends by itself (`start --idle-minutes N`, 0 = never; never with `--user-input`), and `send` then says so. Compiling light copies never uses

@@ -14,6 +14,21 @@ namespace Gigaduck.AgenticTools
     /// </summary>
     public sealed class AgenticToolsWindow : EditorWindow
     {
+        private readonly AgentPlayPanel _play = new AgentPlayPanel();
+        private int _tab;
+
+        [MenuItem(AgenticToolsPackage.MenuRoot + "Agent Play", priority = 1)]
+        public static void OpenAgentPlay()
+        {
+            Open();
+            GetWindow<AgenticToolsWindow>()._tab = 1;
+        }
+
+        private void OnInspectorUpdate()
+        {
+            if (_tab == 1) _play.Tick(this);
+        }
+
         private AgenticInstaller _installer;
         private readonly Dictionary<string, bool> _enabled = new Dictionary<string, bool>();
         private Dictionary<string, string> _vars;
@@ -49,6 +64,12 @@ namespace Gigaduck.AgenticTools
 
         private void OnGUI()
         {
+            _tab = GUILayout.Toolbar(_tab, new[] { "Installation", "Agent Play" });
+            if (_tab == 1)
+            {
+                _play.Draw();
+                return;
+            }
             if (_installer == null)
             {
                 EditorGUILayout.HelpBox(_error ?? "Package not found.", MessageType.Error);

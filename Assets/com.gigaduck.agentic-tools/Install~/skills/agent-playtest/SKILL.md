@@ -41,7 +41,8 @@ The rest of this skill explains the machinery for when something fails.
 Two kinds of testing exist. A **function test** checks one change in a few commands (`agentplay.py send`, `sweep`, a shot).
 A **playtest** plays a stretch of the game the way a player does, to see how it runs as a whole. This skill is the
 playtest. It builds on the agent player (`Docs/AGENT_PLAY.md`); the testing rules (`Docs/rules/TESTING.md`) still apply:
-ask the user once per task whether to test, keep the build current, use your own player names, stop what you start.
+announce `plan --by NAME --minutes N` while finishing changes. Check `coordination` when ready. Ask once unless already
+answered or PREAPPROVED for routine silent checks. Cancel unused plans, use your own player names and stop what you start.
 
 The bots learn. Every run feeds one shared **knowledge base** (`AgentPlayKnowledge/` unless `agentplay.json` says otherwise):
 routes that play each segment, a win streak per route, values for actions in each story state (what moved the story on,

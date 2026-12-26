@@ -1,7 +1,7 @@
 {
     "name": "Gigaduck.AgenticTools.Mcp",
     "rootNamespace": "Gigaduck.AgenticTools.Mcp",
-    "references": ["MCPForUnity.Editor"],
+    "references": ["MCPForUnity.Editor", "Gigaduck.AgenticTools.Editor"],
     "includePlatforms": ["Editor"],
     "autoReferenced": false,
     "defineConstraints": ["AGENTIC_UNITY_MCP"],

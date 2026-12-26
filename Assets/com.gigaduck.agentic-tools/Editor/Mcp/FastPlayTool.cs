@@ -12,7 +12,7 @@ namespace Gigaduck.AgenticTools.Mcp
     /// </summary>
     [McpForUnityTool(
         name: "fast_play",
-        Description = "Agents: only while holding the editor Play Mode claim (TESTING.md rule 1: agentplay.py editor claim); otherwise test in your own standalone player via tools/agentplay/agentplay.py. Enter Unity Play Mode using the project's Fast Play settings (Domain Reload and Scene Reload disabled) instead of Unity's default play. Actions: play, stop, status.")]
+        Description = "Agents: only while holding the editor Play Mode claim (TESTING.md rule 1: agentplay.py editor claim); otherwise test in your own standalone player via tools/agentplay/agentplay.py. Enter Unity Play Mode using the project's Fast Play settings (Domain Reload and Scene Reload disabled) instead of Unity's default play. Actions: play, stop, status. Supply by (your claim name) for play and stop.")]
     public static class FastPlayTool
     {
         /// <summary>Actions advertised to MCP clients.</summary>
@@ -20,8 +20,12 @@ namespace Gigaduck.AgenticTools.Mcp
         {
             [ToolParameter("Play Mode action: play, stop or status.", Required = false, DefaultValue = "play")]
             public string action { get; set; }
+
+            [ToolParameter("Your agentplay.py editor claim --by name for play or stop.", Required = false)]
+            public string by { get; set; }
         }
 
+        private const string KeyOwner = "McpFastPlay.Owner";
         private const string KeyActive = "McpFastPlay.Active";
         private const string KeyOrigEnabled = "McpFastPlay.OrigEnabled";
         private const string KeyOrigOptions = "McpFastPlay.OrigOptions";
@@ -44,11 +48,20 @@ namespace Gigaduck.AgenticTools.Mcp
         {
             string action = (@params?["action"]?.ToString() ?? "play").Trim().ToLowerInvariant();
 
+            string by = @params?["by"]?.ToString();
             switch (action)
             {
                 case "play":
-                    return Play();
+                    string denial = AgentPlayPolicy.Denial(by);
+                    if (denial != null) return new ErrorResponse(denial);
+                    if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+                        return new ErrorResponse("Editor is busy. Use a standalone player.");
+                    return Play(by);
                 case "stop":
+                    // The owner can always clean up, including after a policy change or claim expiry.
+                    if (EditorApplication.isPlayingOrWillChangePlaymode &&
+                        (string.IsNullOrEmpty(by) || SessionState.GetString(KeyOwner, "") != by))
+                        return new ErrorResponse("Only the agent that started Fast Play can stop it.");
                     return Stop();
                 case "status":
                     return Status();
@@ -59,7 +72,7 @@ namespace Gigaduck.AgenticTools.Mcp
             }
         }
 
-        private static object Play()
+        private static object Play(string by)
         {
             Hook();
 
@@ -73,6 +86,7 @@ namespace Gigaduck.AgenticTools.Mcp
                 );
             }
 
+            SessionState.SetString(KeyOwner, by);
             SaveOriginalSettings();
             SessionState.SetBool("AgentPlay.NextPlayIsAgents", true); // this tool is the agents': silent (AgentEditorSilence)
 
@@ -157,6 +171,7 @@ namespace Gigaduck.AgenticTools.Mcp
             EnterPlayModeOptions options =
                 (EnterPlayModeOptions)SessionState.GetInt(KeyOrigOptions, 0);
 
+            SessionState.EraseString(KeyOwner);
             SessionState.SetBool(KeyActive, false);
             SessionState.SetBool(ToolbarKeyPlaying, false);
 

@@ -151,7 +151,7 @@ their resulting world state and that the activity can run again afterwards.
 Before testing, preserve the current save state and runtime settings. Restore persistent data and
 its in-memory caches as appropriate to the project; replacing save bytes alone may leave a static
 cache dirty. Restore runtime overrides such as background ticking, speed, death-screen delays,
-NPC commands, and forced views. Stop your own standalone player (`agentplay.py stop NAME`), or stop editor Fast Play (`fast_play` `action: "stop"`
+NPC commands, and forced views. Stop your own standalone player (`agentplay.py stop NAME`), or stop editor Fast Play (`fast_play` with `action: "stop", by: "NAME"`
 restores the Enter Play Mode settings) and run `agentplay.py editor release`.
 
 Report which branches passed, which player-view moments were inspected, whether timing/audio were

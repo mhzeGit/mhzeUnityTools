@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import time
+import threading
 from pathlib import Path
 
 ap = None  # agentplay.py's functions and paths, set when it loads
@@ -28,7 +29,7 @@ def setting(name, default):
 
 
 def folder():
-    path = ap.HOME / "_room"
+    path = ap.agentplay_schedule.shared_home() / "_room"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -208,15 +209,18 @@ def running():
 
 def game_pids():
     """Every running agent game on this PC, also those started without this tool: they need room too."""
-    return {pid for pid, (_, exe) in processes().items() if exe.lower() == ap.EXE.lower()} | {pid for _, pid in running()}
+    snapshot = processes()
+    if snapshot:
+        return {pid for pid, (_, exe) in snapshot.items() if exe.lower() == ap.EXE.lower()}
+    return {pid for _, pid in running()}
 
 
 def max_players():
-    return int(setting("maxPlayers", min(12, max(4, (os.cpu_count() or 8) // 2))))
+    return ap.agentplay_schedule.controls()["maxPlayers"]
 
 
 def booking(pid):
-    return folder() / ("start-%d.json" % pid)
+    return folder() / ("start-%d-%s.json" % (pid, threading.get_ident()))
 
 
 def booked(shown=None):
@@ -227,7 +231,7 @@ def booked(shown=None):
             entry = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if time.time() - entry["at"] > 240 or not ap.pid_alive(entry["pid"]):
+        if (entry.get("game") and time.time() - entry["at"] > 240) or not ap.pid_alive(entry["pid"]):
             path.unlink(missing_ok=True)
             continue
         total += max(0, entry["mb"] - (shown or {}).get(entry.get("game"), 0))
@@ -238,11 +242,12 @@ def booked(shown=None):
 def problem(headless):
     """(why there is no room for one more game, or None; the graphics memory it would get)."""
     games = len(game_pids())
-    card = None if headless else graphics()
+    maximum = max_players()
+    card = None if headless or games >= maximum else graphics()
     reserved, starting = booked(card["games"] if card else None)
-    if games + starting >= max_players():
-        names = ", ".join(sorted(n for n, _ in running()))
-        return "%d games run already (at most %d: maxPlayers): %s" % (games + starting, max_players(), names[:300]), 0
+    if games + starting >= maximum:
+        names = ", ".join(sorted(n for n, _ in live_players()))
+        return "%d games run already (at most %d: maxPlayers): %s" % (games + starting, maximum, names[:300]), 0
     if card is None:
         return None, 0
     need = max(int(setting("playerGraphicsMB", 1300)), max(card["games"].values(), default=0) * 11 // 10)
@@ -257,32 +262,25 @@ def problem(headless):
 def started(place, pid):
     """The game this place was kept for is running: it counts by itself now, only its graphics memory is still on the way."""
     with locked(folder() / "gate.lock"), contextlib.suppress(OSError, ValueError):
-        place.write_text(json.dumps(dict(json.loads(place.read_text()), game=pid)))
+        entry = dict(json.loads(place.read_text()), game=pid)
+        ap.write_text_atomic(place, json.dumps(entry))
+        ap.write_text_atomic(folder() / ("game-%d.json" % pid), json.dumps(entry))
 
 
-@contextlib.contextmanager
-def for_one_game(headless, wait=90):
-    """Waits until one more game fits and keeps its place until it has booted. Ends the command when it does not fit in time."""
-    until, told = time.time() + wait, False
-    mine = booking(os.getpid())
-    while True:
-        with locked(folder() / "gate.lock"):  # one looks at a time, or fifteen would all take the same free place
-            why, need = problem(headless)
-            if why is None:
-                mine.write_text(json.dumps({"pid": os.getpid(), "at": time.time(), "mb": need}))
-                break
-        if time.time() >= until:
-            ap.fail("no room for another game after %ds: %s. Stop your own idle players, try again later, or test the logic with "
-                    "--headless (no graphics memory)" % (wait, why), 5)
-        if not told:
-            print("waiting for room: " + why, file=sys.stderr, flush=True)
-            told = True
-        time.sleep(2)
-    try:
-        yield mine
-    finally:
-        with locked(folder() / "gate.lock"):  # Windows deletes no file that somebody is just reading, and the place would stay taken
-            mine.unlink(missing_ok=True)
+def live_players():
+    """Also list agent games in linked checkouts, without scanning every historical run."""
+    names = {}
+    for path in folder().glob("game-*.json"):
+        try:
+            row = json.loads(path.read_text())
+            names[row["game"]] = row["name"]
+        except (OSError, ValueError, KeyError):
+            continue
+    return [(names.get(pid, ap.EXE), pid) for pid in sorted(game_pids())]
+
+
+def for_one_game(headless, wait=None, name=None):
+    return ap.agentplay_schedule.admission(name, headless, wait)
 
 
 def disk_problem(need_gb=0.0):
@@ -348,5 +346,9 @@ def cmd_keeper(args):
         empty = 0
         while empty < 3:
             empty = 0 if check_idle() else empty + 1
+            for path in folder().glob("game-*.json"):
+                with contextlib.suppress(OSError, ValueError):
+                    if not ap.pid_alive(int(path.stem[5:]), ap.EXE):
+                        path.unlink(missing_ok=True)
             ap.agentplay_copy.prune()
             time.sleep(args.every)
