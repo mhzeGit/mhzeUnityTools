@@ -290,7 +290,7 @@ def position(row, index, prefs, why):
 
 
 @contextlib.contextmanager
-def admission(name, headless, wait):
+def admission(name, headless, wait, light=False):
     """Only the FIFO head checks processes, graphics and disk. Non-heads wait for a change or a liveness check."""
     if wait is not None and (not math.isfinite(wait) or wait < 0):
         ap.fail("--room-wait must be finite and non-negative", 2)
@@ -314,7 +314,7 @@ def admission(name, headless, wait):
                 why = "behind " + queue[0]["name"] if i else data.get("reason", "no free slot")
                 if not i and (first or left > 0):
                     with room.locked(room.folder() / "gate.lock"):
-                        why, need = room.problem(headless)
+                        why, need = room.problem(headless, light)
                         why = why or room.disk_problem()
                         if not why:
                             ap.write_text_atomic(mine, json.dumps(dict(row, at=time.time(), mb=need)))

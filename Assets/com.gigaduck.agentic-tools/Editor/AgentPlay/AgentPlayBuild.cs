@@ -19,6 +19,13 @@ namespace Gigaduck.AgenticTools.AgentPlay
     {
         public const string ExeName = "AgentPlay.exe";
 
+        /// <summary>
+        /// Added to the product name while the player is built. Unity keeps a player's window size, quality level and
+        /// PlayerPrefs under company and product name: without this every agent player would write them into the settings of
+        /// the game a person plays on this PC.
+        /// </summary>
+        public const string SettingsSuffix = " AgentPlay";
+
         /// <summary>Batch-mode entry point. Writes <c>build-result.json</c> next to the output folder and exits with 0 or 1.</summary>
         public static void BuildFromCommandLine()
         {
@@ -66,7 +73,14 @@ namespace Gigaduck.AgenticTools.AgentPlay
             };
 
             DateTime start = DateTime.UtcNow;
-            BuildReport report = BuildPipeline.BuildPlayer(options);
+            BuildReport report;
+            string product = PlayerSettings.productName;
+            try
+            {
+                PlayerSettings.productName = product + SettingsSuffix;
+                report = BuildPipeline.BuildPlayer(options);
+            }
+            finally { PlayerSettings.productName = product; }
             double seconds = (DateTime.UtcNow - start).TotalSeconds;
             BuildSummary s = report.summary;
             string text = s.result == BuildResult.Succeeded

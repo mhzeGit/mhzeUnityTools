@@ -1298,6 +1298,7 @@ def ensure_player(name, headless=False):
         if not record["boot"].get("ok"):
             ap.fail("player %s did not boot: %s" % (name, record["boot"].get("error")))
         started = True
+    ap.need_normal(name, "playing and filming it (a light player's frame cap changes timing)")
     if _validate is not None and name not in _validated:
         problem = _validate(status(name))
         if problem:

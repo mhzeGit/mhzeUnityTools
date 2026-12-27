@@ -490,8 +490,18 @@ def frame_at(meta, at, exact=False):
 # ------------------------------------------------------------------ commands
 
 def cmd_record(args):
+    before = ap.run_dir(args.name) / "look-before.txt"  # what the player drew before a recording asked for its own
     if args.action == "start":
-        answer = start(args.name, args.label or "", args.fps, args.res, args.quality, args.crf, args.max_minutes,
+        res = args.res
+        if args.look:
+            was = ap.quality_of(args.name).split(" ")[0]
+            if was and was != args.look:
+                ap.finish(ap.send(args.name, {"op": "quality", "set": args.look}, 60)[1])
+                before.write_text(was, encoding="utf-8")
+        if not res:  # a film of a light player is small unless told otherwise
+            now = ap.quality_of(args.name)
+            res = now.split("(")[1].split(",")[0].split(" ")[0] if now.startswith("light") else "960x540"
+        answer = start(args.name, args.label or "", args.fps, res, args.quality, args.crf, args.max_minutes,
                        args.key_every, args.id, not args.no_ffmpeg, args.source, args.sound)
         ap.finish(answer)
         print("RECORDING %s (%s); stop with: agentplay.py record %s stop" % (answer.get("id"), answer.get("sink"), args.name))
@@ -503,6 +513,9 @@ def cmd_record(args):
         ap.finish(ap.send(args.name, {"op": "record", "action": "status"}, 30)[1])
     else:
         meta = stop(args.name, keep_frames=args.keep_frames)
+        if before.exists():
+            ap.send(args.name, {"op": "quality", "set": before.read_text(encoding="utf-8").strip()}, 60)
+            before.unlink()
         print_meta(meta)
 
 
@@ -586,7 +599,9 @@ def register(sub, ap_module):
     p.add_argument("--label", help="start: what this recording shows (kept in the video's name and meta)")
     p.add_argument("--id", help="start: the video id (default: time-player-label)")
     p.add_argument("--fps", type=int, default=15)
-    p.add_argument("--res", default="960x540")
+    p.add_argument("--res", help="start: video size (default 960x540; a light player: its window size)")
+    p.add_argument("--look", choices=("light", "normal", "full"), help="start: how much picture the player draws while recording "
+                   "(put back at stop); films to judge looks are not light")
     p.add_argument("--quality", type=int, default=72, help="JPEG quality of keyframes (and frames without ffmpeg)")
     p.add_argument("--crf", type=int, default=26, help="H.264 quality: lower is better and bigger")
     p.add_argument("--max-minutes", type=float, default=60, help="the recording stops by itself after this")

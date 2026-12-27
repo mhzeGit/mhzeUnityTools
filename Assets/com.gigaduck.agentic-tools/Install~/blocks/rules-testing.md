@@ -106,6 +106,10 @@ with `attention {focus: ...}` at what your check is about; turn it off only for 
    - In a hurry, or somebody else is building: add `--now`. You always get an own copy at once; when it is a `TEST COPY`, it lists what is
      not real in it (new stored fields, assets). Say so in your report.
    - A start record with a `note` that the build does not hold your changes: you would test the old code. Build first.
+   - **Players are light by default** (small picture, 3D at half size, 30 pictures a second; [`AGENT_PLAY.md`](../AGENT_PLAY.md),
+     *Light players*). Keep it for story and logic checks. Start with `--quality normal` (or `full`) when what you test is
+     timing (fights, jumps, key presses, a reaction), frame times, looks or compared pictures (flicker, camera snaps), or a film.
+     One picture that must be sharp needs no switch: `shot NAME --hq`.
    - Never start a full build per small change, never run several builds in parallel or poll `Builds/AgentPlay/build.lock`, and
      never kill a build or player you did not start. `build` blocks once and prints one result; while it waits on another
      agent's build it says so once.

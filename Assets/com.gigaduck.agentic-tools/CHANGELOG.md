@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.20.0 - 2026-12-27
+
+- **Light players are the default** of `start`: a 640x360 window, the 3D picture at half that under a sharp interface, smaller
+  textures, no shadows or ambient occlusion, 30 pictures a second, four engine worker threads. `--quality normal|full|none`;
+  `quality NAME light|normal|full` switches a running player; `status` and `list` show it; `agentplay.json` `"quality"` tunes it.
+  `playtest`, `learn`, `deeptest` and studio renders run normal. Headless players are capped at 60 loops a second.
+- **Sharp picture on demand:** `shot NAME --hq [--res 3840x2160]` (op `sharp`): one full-quality picture with the interface, the
+  game's clock only crawling for it. `shot NAME --screen`: the screen as it is. `record NAME start --look full`.
+- Agent builds keep their own settings store (product name plus " AgentPlay"): window size, quality level and PlayerPrefs of
+  test players no longer land in the settings of the game a person plays.
+- Content Studio pictures hold canvases marked `DontSave` (health bars, goal signs) too.
+
 ## 1.19.0 - 2026-12-26
 
 - Test builds clean up after themselves. `private NAME` makes a build folder of an agent's own (`_private_NAME`: hard links, owner

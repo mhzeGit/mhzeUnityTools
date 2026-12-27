@@ -44,6 +44,9 @@ namespace Gigaduck.AgenticTools.AgentPlay
         /// <summary>The running recording, or null.</summary>
         public static AgentPlayRecorder Active { get; private set; }
 
+        /// <summary>While true no frame is taken (a sharp picture changes the screen for a moment): the last one stays.</summary>
+        internal static bool Held;
+
         /// <summary>What the last finished recording wrote to its recording.json (one that stopped at its time limit too).</summary>
         public static Dictionary<string, object> LastMeta { get; private set; }
 
@@ -273,7 +276,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
 
         private void LateUpdate()
         {
-            if (_stopping) return;
+            if (_stopping || Held) return;
             WriteSound();
             float t = Time.realtimeSinceStartup - _began;
             if (t >= _o.MaxSeconds)
@@ -303,7 +306,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
             while (!_stopping)
             {
                 yield return end;
-                if (!_wantShot || _stopping) continue;
+                if (!_wantShot || _stopping || Held) continue;
                 _wantShot = false;
                 Capture(_shotT);
             }

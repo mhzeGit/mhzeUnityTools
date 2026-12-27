@@ -49,6 +49,10 @@ routes that play each segment, a win streak per route, values for actions in eac
 what did nothing, what killed the player), lessons and history. **Never learn again what is already mastered: start from it
 and only improve it.** Commit the knowledge base with your work so every agent and machine shares it.
 
+**Light players.** `start` gives a light player (small, 3D at half size, 30 pictures a second), which is enough to walk, try
+things and read the screen. `playtest`, `learn` and `deeptest` switch it to normal themselves. Say `--quality normal` for your
+own checks of timing, fights, frame times or looks; `shot NAME --hq` takes one sharp picture without switching.
+
 ## 1. Read what is known (always first)
 
 ```

@@ -4,6 +4,7 @@ Used by agentplay.py; standard library only. Every limit has a default and can b
 
   maxPlayers          games at the same time (half of the processor's threads, 4 to 12)
   playerGraphicsMB    graphics memory one game needs (1300; the largest running game counts when it needs more)
+  lightGraphicsMB     the same for a light player (900)
   gamesGraphicsShare  how much of the graphics card all games together may use (0.5); the rest stays for the person at the PC. Not "so much
                       must be free": the desktop may hold gigabytes it does not need, and then no game could ever start
   diskReserveGB       disk space that always stays free (15)
@@ -239,7 +240,7 @@ def booked(shown=None):
     return total, count
 
 
-def problem(headless):
+def problem(headless, light=False):
     """(why there is no room for one more game, or None; the graphics memory it would get)."""
     games = len(game_pids())
     maximum = max_players()
@@ -250,7 +251,8 @@ def problem(headless):
         return "%d games run already (at most %d: maxPlayers): %s" % (games + starting, maximum, names[:300]), 0
     if card is None:
         return None, 0
-    need = max(int(setting("playerGraphicsMB", 1300)), max(card["games"].values(), default=0) * 11 // 10)
+    # a light game takes far less than the biggest one running: it is judged by its own figure
+    need = int(setting("lightGraphicsMB", 900)) if light else max(int(setting("playerGraphicsMB", 1300)), max(card["games"].values(), default=0) * 11 // 10)
     share = int(card["totalMB"] * float(setting("gamesGraphicsShare", 0.5)))
     taken = sum(card["games"].values()) + reserved
     if taken + need <= share or not (games + starting):  # one game may always run
@@ -279,8 +281,8 @@ def live_players():
     return [(names.get(pid, ap.EXE), pid) for pid in sorted(game_pids())]
 
 
-def for_one_game(headless, wait=None, name=None):
-    return ap.agentplay_schedule.admission(name, headless, wait)
+def for_one_game(headless, wait=None, name=None, light=False):
+    return ap.agentplay_schedule.admission(name, headless, wait, light)
 
 
 def disk_problem(need_gb=0.0):

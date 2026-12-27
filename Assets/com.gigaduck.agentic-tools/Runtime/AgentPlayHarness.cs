@@ -242,7 +242,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
                 case "release": SetKey(c, false, fail); break;
                 case "click": yield return Click(c, fail); break;
                 case "look": yield return Look(c, fail); break;
-                case "shot": yield return Shot(c, r, fail); break;
+                case "shot": yield return B(c, "hq", false) ? AgentPlayOps.Run("sharp", c, r, fail) : Shot(c, r, fail); break;
                 case "shots": yield return Shots(c, r, fail); break;
                 case "find": Find(S(c, "name", ""), r); break;
                 case "wait": yield return new WaitForSecondsRealtime(F(c, "s", 1f)); break; // real time: game time stops while paused

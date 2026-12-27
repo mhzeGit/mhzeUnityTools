@@ -1322,14 +1322,52 @@ def hold(build, name):
         agentplay_clean.write_owner(build, name)
 
 
-def launch_player(name, scene="", headless=False, window=True, res="640x360", fps=0, scale=1.0, script=None,
-                 timeout=180, require_current=False, audio=False, mine=None, user_input=False, idle_minutes=None, room_wait=None, folder_of_build=None):
+# How much picture a player draws (the player's AgentPlayQuality does it). `start` gives light; the tool's own runs that film
+# or time the game (playtest, learn, deeptest, studio) give normal. A project tunes it in agentplay.json "quality":
+# {"level": "Highest", "lightRes": "640x360", "lightFps": 30, "fullRes": "1920x1080", "light": {"scale": 0.5, "mip": 1}}
+QUALITIES = ("light", "normal", "full", "none")
+HEADLESS_FPS = 60  # a player without a picture has nothing that stops its loop: it would turn a whole core for nothing
+
+
+def quality_config():
+    return CONFIG.get("quality") or {}
+
+
+def has_quality(build):
+    """Builds from before light mode ignore it: they start as they always did."""
+    try:
+        return b"AgentPlayQuality" in (build / "AgentPlay_Data" / "Managed" / "Gigaduck.AgenticTools.AgentPlay.dll").read_bytes()
+    except OSError:
+        return False
+
+
+def quality_arguments(build, quality, res, fps):
+    """(quality in force, window size, frame cap, the player's arguments, a note or None)."""
+    config, note = quality_config(), None
+    known = quality != "none" and has_quality(build)
+    if quality == "light" and not known:
+        quality, note = "normal", "this build is older than light mode: it starts with the normal picture (a full build brings light mode)"
+    res = res or (config.get("lightRes", "640x360") if quality == "light" else config.get("fullRes", "1920x1080") if quality == "full" else "640x360")
+    fps = fps or (config.get("lightFps", 30) if quality == "light" else HEADLESS_FPS if quality == "none" else 0)
+    extra = []
+    if known:
+        extra = ["-agent-quality", quality]
+        if config.get("level"):
+            extra += ["-agent-level", config["level"]]
+        if config.get("light"):
+            extra += ["-agent-light", ";".join("%s=%s" % pair for pair in config["light"].items())]
+    return quality, res, fps, extra, note
+
+
+def launch_player(name, scene="", headless=False, window=True, res=None, fps=0, scale=1.0, script=None,
+                 timeout=180, require_current=False, audio=False, mine=None, user_input=False, idle_minutes=None, room_wait=None, folder_of_build=None,
+                 quality="normal"):
     """Starts player NAME and waits for its boot answer. Returns the start record (dict). It starts from the newest shared build, or from
     the light copy `build --mine` made for the same agent, or from any player folder (`folder_of_build`)."""
     if folder_of_build:
         hold(Path(folder_of_build).resolve(), name)  # before the wait in the player queue: no clean-up takes it meanwhile
     for attempt in range(3):
-        with agentplay_room.for_one_game(headless, room_wait, name) as place:
+        with agentplay_room.for_one_game(headless, room_wait, name, quality == "light") as place:
             build = Path(folder_of_build).resolve() if folder_of_build else latest_build()
             if build is None or not (build / EXE).exists():
                 fail("no build yet: run agentplay.py build" if not folder_of_build else "no player in %s" % build, 2)
@@ -1358,9 +1396,10 @@ def launch_player(name, scene="", headless=False, window=True, res="640x360", fp
                     hook(folder)
                 shutil.rmtree(folder)  # a run folder is one session: pictures from the last one are gone
             folder.mkdir(parents=True)
-            width, height = res.lower().split("x")
-            cmd = [str(build / EXE), "-agent", name, "-agent-out", str(folder),
-                   "-agent-fps", str(fps), "-agent-scale", str(scale),
+            drawn, size, cap, picture, older = quality_arguments(build, "none" if headless else quality, res, fps)
+            width, height = size.lower().split("x")
+            cmd = [str(build / EXE), "-agent", name, "-agent-out", str(folder), *picture,
+                   "-agent-fps", str(cap), "-agent-scale", str(scale),
                    "-logFile", str(folder / "player.log"),
                    "-screen-fullscreen", "0", "-screen-width", width, "-screen-height", height,
                    "-silent-crashes"]  # no crash window on the screen of the person at the PC: the answer below says it in one line
@@ -1404,7 +1443,9 @@ def launch_player(name, scene="", headless=False, window=True, res="640x360", fp
         time.sleep(5)
     agentplay_room.track(folder, 0 if user_input else agentplay_room.setting("idleMinutes", 30) if idle_minutes is None else idle_minutes)
     agentplay_room.ensure_keeper()
-    record = {"started": name, "pid": proc.pid, "build": build.name, "sourceMatches": current, "folder": str(folder), "boot": answer}
+    record = {"started": name, "pid": proc.pid, "build": build.name, "sourceMatches": current, "quality": drawn, "folder": str(folder), "boot": answer}
+    if older:
+        print("NOTE: " + older, file=sys.stderr, flush=True)
     if copy is not None:
         record["lightCopy"] = {"of": copy["base"], "yourFiles": [n for n in copy["own"] if n not in copy["borrowed"]]}
         if copy["borrowed"]:
@@ -1443,9 +1484,11 @@ def cmd_sound(args):
 
 
 def cmd_start(args):
-    record = start_player(args.name, args.scene, args.headless, not args.batchmode, args.res, args.fps, args.scale,
+    headless = args.headless or args.quality == "none"
+    quality = args.quality or ("normal" if args.user_input or args.audio else "light")  # a person who plays or listens gets the game as it is
+    record = start_player(args.name, args.scene, headless, not args.batchmode, args.res, args.fps, args.scale,
                           args.script, args.timeout, args.require_current, args.audio, args.mine, args.user_input,
-                          args.idle_minutes, args.room_wait, args.folder)
+                          args.idle_minutes, args.room_wait, args.folder, quality=quality)
     print(json.dumps(record, indent=1))
     if not record["boot"].get("ok"):
         sys.exit(1)
@@ -1504,8 +1547,62 @@ def triple(text):
     return parts
 
 
+def quality_of(name):
+    """What a running player draws, as it wrote it itself ("light (640x360, ...)"), or "" (a build without light mode)."""
+    try:
+        return (run_dir(name) / "quality.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def cmd_quality(args):
+    if not args.quality:
+        finish(send(args.name, {"op": "quality"}, args.timeout)[1])
+        return
+    command = {"op": "quality", "set": args.quality}
+    if args.res:
+        command["res"] = args.res
+    if args.fps:
+        command["fps"] = args.fps
+    finish(send(args.name, command, args.timeout)[1])
+
+
+def need_normal(name, why):
+    """For a run that films or times the game: a light player draws normally until this command ends."""
+    if not quality_of(name).startswith("light"):
+        return
+    import atexit
+    answer = send(name, {"op": "quality", "set": "normal"}, 60)[1]
+    if answer.get("ok"):
+        print("%s: light mode off while %s" % (name, why), file=sys.stderr, flush=True)
+        atexit.register(lambda: quality_back(name))
+
+
+def story_rate(name, fps=20):
+    """For story checks that need no picture to be smooth: a light player draws still fewer frames until this command ends."""
+    if not quality_of(name).startswith("light"):
+        return
+    import atexit
+    if send(name, {"op": "quality", "set": "light", "fps": fps}, 60)[1].get("ok"):
+        atexit.register(lambda: quality_back(name))
+
+
+def quality_back(name, fps=None):
+    folder = run_dir(name)
+    pid = instance_pid(folder)
+    if pid and pid_alive(pid, EXE):
+        command = {"op": "quality", "set": "light"}
+        command["fps"] = fps or quality_config().get("lightFps", 30)
+        send(name, command, 60)
+
+
 def cmd_shot(args):
-    command = {"op": "shot", "w": args.w, "h": args.h}
+    if args.screen:
+        command = {"op": "sharp", "now": True}
+    elif args.hq:
+        command = {"op": "sharp", "res": args.res or "%dx%d" % (args.w or 1920, args.h or 1080)}
+    else:
+        command = {"op": "shot", "w": args.w or 1280, "h": args.h or 720}
     if args.as_name:
         command["name"] = args.as_name
     if args.pos:
@@ -1599,6 +1696,8 @@ def cmd_list(args):
                     parts = beat.read_text(encoding="utf-8").split(" ", 1)
                     age = time.time() - int(parts[0])
                     state = "%s, %s, heartbeat %ds ago%s" % (state, parts[1] if len(parts) > 1 else "", age, " (STUCK?)" if age > STALE_HEARTBEAT else "")
+                if quality_of(folder.name):
+                    state += ", " + quality_of(folder.name)
             print("%s: %s" % (folder.name, state))
     agentplay_clean.print_list()
 
@@ -1713,8 +1812,11 @@ def main():
     p.add_argument("--window", action="store_true", help="(the default) a real window, as a player runs the game")
     p.add_argument("--batchmode", action="store_true", help="no window: overlay UI is never drawn, so pictures and videos "
                    "miss it; only for quick logic checks")
-    p.add_argument("--res", default="640x360")
-    p.add_argument("--fps", type=int, default=0, help="cap the frame rate; 0 (default): the game's own pacing, as a player runs it")
+    p.add_argument("--quality", choices=QUALITIES, help="how much picture: light (default: small window, 3D at half size, no "
+                   "shadows, 30 pictures a second), normal (the game's own settings and pacing), full (1920x1080), none (= --headless). "
+                   "Frame times, fights, jumps, key timing and picture checks need normal or full")
+    p.add_argument("--res", help="window size, e.g. 1280x720 (default: by --quality)")
+    p.add_argument("--fps", type=int, default=0, help="cap the frame rate (default: by --quality; light 30, normal the game's own)")
     p.add_argument("--scale", type=float, default=1.0, help="Time.timeScale")
     p.add_argument("--user-input", action="store_true", help="let the person at this PC play it: real mouse, keyboard and "
                    "gamepad work (default: ignored, and its window never holds the mouse pointer)")
@@ -1745,8 +1847,13 @@ def main():
     p.add_argument("--look")
     p.add_argument("--euler")
     p.add_argument("--fov", type=float)
-    p.add_argument("--w", type=int, default=1280)
-    p.add_argument("--h", type=int, default=720)
+    p.add_argument("--w", type=int, help="width (default 1280, with --hq 1920)")
+    p.add_argument("--h", type=int, help="height (default 720, with --hq 1080)")
+    p.add_argument("--hq", action="store_true", help="one picture of the finished screen (interface included) in full quality, from the "
+                   "player's eye or --pos; the game stands still for it and nothing else changes")
+    p.add_argument("--res", help="--hq: size, e.g. 1920x1080 (default) or 3840x2160")
+    p.add_argument("--screen", action="store_true", help="the screen exactly as it is now, interface included, at the window's size "
+                   "(cheap: what a light player sees)")
     p.add_argument("--timeout", type=int, default=60)
     p.set_defaults(func=cmd_shot)
 
@@ -1761,6 +1868,14 @@ def main():
     p.set_defaults(func=cmd_stop)
 
     sub.add_parser("list").set_defaults(func=cmd_list)
+
+    p = sub.add_parser("quality", help="switch how much picture a running player draws: light, normal or full (nothing: say which)")
+    p.add_argument("name")
+    p.add_argument("quality", nargs="?", choices=QUALITIES[:3])
+    p.add_argument("--res", help="window size for this preset")
+    p.add_argument("--fps", type=int, help="frame cap (light: default 30, 20 is enough for story checks)")
+    p.add_argument("--timeout", type=int, default=60)
+    p.set_defaults(func=cmd_quality)
 
     p = sub.add_parser("editor", help="claim, release or check the one agent slot for editor Play Mode testing")
     p.add_argument("action", choices=("status", "claim", "release"))

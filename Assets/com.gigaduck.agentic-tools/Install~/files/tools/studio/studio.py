@@ -398,6 +398,7 @@ def start_player(name, keep):
     pid = ap.instance_pid(folder)
     if pid and ap.pid_alive(pid, ap.EXE):
         if keep:
+            ap.need_normal(name, "rendering it")
             return False
         fail("player '%s' is running: stop it or use --player" % name)
     rec = ap.start_player(name, res="640x360", window=True)

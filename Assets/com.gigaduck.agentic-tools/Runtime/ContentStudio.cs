@@ -653,6 +653,60 @@ namespace Gigaduck.AgenticTools.AgentPlay
             }
         }
 
+        /// <summary>One flat picture (the finished screen) at any size: the camera's picture with the interface laid over it.</summary>
+        internal static void SaveSharpPng(StudioRig rig, int w, int h, string path, bool ui)
+        {
+            byte[] picture = ReadRgba(rt =>
+            {
+                // Through a high-range texture: straight into an 8 bit one the glow round lamps (bloom) is lost.
+                var wide = RenderTexture.GetTemporary(w, h, 24, RenderTextureFormat.DefaultHDR);
+                try
+                {
+                    rig.RenderClean(wide);
+                    Graphics.Blit(wide, rt);
+                }
+                finally { RenderTexture.ReleaseTemporary(wide); }
+            }, w, h);
+            if (ui)
+            {
+                byte[] black = ReadRgba(rt => rig.RenderUi(rt, Color.black), w, h), white = ReadRgba(rt => rig.RenderUi(rt, Color.white), w, h);
+                LayUiOver(picture, black, white);
+            }
+
+            var tex = new Texture2D(w, h, TextureFormat.RGB24, false);
+            try
+            {
+                var rgb = new byte[w * h * 3];
+                for (int i = 0, j = 0; j < rgb.Length; i += 4, j += 3) { rgb[j] = picture[i]; rgb[j + 1] = picture[i + 1]; rgb[j + 2] = picture[i + 2]; }
+                tex.SetPixelData(rgb, 0);
+                tex.Apply(false);
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.WriteAllBytes(path, tex.EncodeToPNG());
+            }
+            finally { Destroy(tex); }
+        }
+
+        /// <summary>
+        /// Lays the interface, rendered over black and over white, onto the camera's picture as the screen would: the
+        /// blending is done in linear light (in a linear project), where over black gives the covered part and the
+        /// difference to over white gives how much of the picture still shows through.
+        /// </summary>
+        private static void LayUiOver(byte[] picture, byte[] black, byte[] white)
+        {
+            bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
+            var toLight = new float[256];
+            for (int v = 0; v < 256; v++) toLight[v] = linear ? Mathf.GammaToLinearSpace(v / 255f) : v / 255f;
+            var toByte = new byte[4097];
+            for (int v = 0; v <= 4096; v++) toByte[v] = (byte)Mathf.RoundToInt(255f * Mathf.Clamp01(linear ? Mathf.LinearToGammaSpace(v / 4096f) : v / 4096f));
+            for (int i = 0; i < picture.Length; i += 4)
+                for (int k = 0; k < 3; k++)
+                {
+                    float on = toLight[black[i + k]], shows = Mathf.Clamp01(toLight[white[i + k]] - on);
+                    if (on <= 0f && shows >= 0.999f) continue; // nothing of the interface here
+                    picture[i + k] = toByte[Mathf.RoundToInt(Mathf.Clamp01(on + shows * toLight[picture[i + k]]) * 4096f)];
+                }
+        }
+
         /// <summary>The UI layer of a still: rendered over black and white, matted to straight alpha.</summary>
         private static string SaveUiPng(StudioRig rig, int w, int h, string path)
         {
@@ -1454,9 +1508,10 @@ namespace Gigaduck.AgenticTools.AgentPlay
         /// <summary>Moves new overlay canvases onto the UI camera and re-applies the hide lists (objects appear during a take).</summary>
         public void Rescan()
         {
-            foreach (Canvas canvas in UnityEngine.Object.FindObjectsByType<Canvas>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            // All of them: an interface marked DontSave (health bars, goal signs) is left out by FindObjectsByType.
+            foreach (Canvas canvas in Resources.FindObjectsOfTypeAll<Canvas>())
             {
-                if (canvas == null || !canvas.isRootCanvas || _canvases.ContainsKey(canvas)) continue;
+                if (canvas == null || !canvas.gameObject.scene.IsValid() || !canvas.isRootCanvas || _canvases.ContainsKey(canvas)) continue;
                 if (canvas.renderMode == RenderMode.WorldSpace) continue;
                 if (canvas.renderMode == RenderMode.ScreenSpaceCamera && canvas.worldCamera != null && canvas.worldCamera.targetTexture != null) continue;
                 var state = new CanvasState { Mode = canvas.renderMode, Cam = canvas.worldCamera, Plane = canvas.planeDistance, Enabled = canvas.enabled };

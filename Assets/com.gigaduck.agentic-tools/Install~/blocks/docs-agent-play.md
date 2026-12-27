@@ -88,9 +88,12 @@ python tools/agentplay/agentplay.py info --mine PATH...   # is the newest build 
 python tools/agentplay/agentplay.py build --by me --mine PATH...  # your changed files or folders: SHARED, a LIGHT COPY in seconds (only scripts changed), or a full build
 python tools/agentplay/agentplay.py --bg me-build build --by me --mine PATH...   # the same as a job (a full build outlasts a tool call), then:
 python tools/agentplay/agentplay.py wait me-build         # blocks up to 9 min, prints what is new: RUNNING (call again) or ENDED
-python tools/agentplay/agentplay.py start NAME --mine PATH... [--headless] [--scene SCENE] # unique name per agent, never another agent's
+python tools/agentplay/agentplay.py start NAME --mine PATH... [--quality light|normal|full|none] [--scene SCENE] # unique name per agent; default light
 python tools/agentplay/agentplay.py send NAME '{"op":"status"}'
-python tools/agentplay/agentplay.py shot NAME --as hall --pos=-6,2,-14 --look=-6,1,-8
+python tools/agentplay/agentplay.py shot NAME --as hall --pos=-6,2,-14 --look=-6,1,-8   # the camera's picture, no interface, in the player's present quality
+python tools/agentplay/agentplay.py shot NAME --screen       # the screen as it is, interface included (what a light player sees)
+python tools/agentplay/agentplay.py shot NAME --hq [--res 3840x2160]   # one sharp picture: full quality, interface included
+python tools/agentplay/agentplay.py quality NAME normal      # switch a running player: light | normal | full
 python tools/agentplay/agentplay.py sheet NAME               # pack the pictures into labelled contact sheets (needs Pillow)
 python tools/agentplay/agentplay.py stop NAME                # always stop your own player; never `stop --all` (it stops other agents')
 python tools/agentplay/agentplay.py cleanup --by me           # when your test is done: give your builds back, remove what nobody needs (--dry-run first shows it)
@@ -104,14 +107,15 @@ One build serves every agent: build only when `info` says it is stale, then ever
 Shared `send` ops (the package's harness): `status`, `scene {name}`, `teleport {pos, yaw}` (the object tagged `Player`),
 `key {key, s}`, `hold`/`release {key}`, `click {s}`, `look {dx, dy, frames}` (keys and mouse need the Input System package; `key`
 uses Input System key names: `W`, `E`, `Space`), `shot {name, pos, look_at|euler, fov, w, h, hide, settle}`/`shots {list}`,
-`find {name}`, `wait {s}`, `scale {value}`, `errors`, `summary`, `quit`. A project adds its own ops (see *Project extensions*).
+`find {name}`, `wait {s}`, `scale {value}`, `errors`, `summary`, `quit`, `quality {set, res, fps}` and `sharp {...}` (*Light players*;
+`shot {hq: true}` is the same as `sharp`). A project adds its own ops (see *Project extensions*).
 Results live in `Builds/AgentPlay/runs/<name>/` (`shots/`, `sheets/`, `summary.txt`, `console.txt`, `player.log`, its own `save/`
 folder for a game that supports a save override).
 
 Players run in a real window (it does not take the keyboard focus), so the game draws and presents its frames exactly as
 for a player: overlay UI, zooms, effects, frame pacing. `--batchmode` runs without a window (overlay UI is never drawn, so
-pictures and videos miss it; only for quick logic checks); `--headless` has no GPU: lightest, for logic only; it cannot take
-pictures. A player ignores the person at the PC: real mouse, keyboard and gamepads do nothing in it, and it never holds the
+pictures and videos miss it; only for quick logic checks); `--headless` (`--quality none`) has no GPU: lightest, for logic only; it
+cannot take pictures. A player ignores the person at the PC: real mouse, keyboard and gamepads do nothing in it, and it never holds the
 mouse pointer (`realInput` in `status`; `AgentPlayHandsOff`). Its window is an ordinary one: a click brings it to the front, its
 title bar moves it, the X ends the player; minimizing puts it behind the others, because a minimized game draws nothing. Only the
 agent's virtual keyboard and mouse reach the game. `start --user-input` lets a person play it, only when the user asks for
@@ -127,6 +131,43 @@ so the game's speed, collisions and movement locks apply. A walk result has `pat
 relative to the player's body (what first-person controllers move along; `AgentPlayOps.MoveForward` changes it), and a
 project's `AgentPlayOps.Dying` hook stops a walk when the player dies. Count deaths from the game's own death event in the
 harness: a save's counter can be restored with the checkpoint on a death, so a status after the respawn would miss it.
+
+## Light players and sharp pictures
+
+An agent does not need a player's picture to test. So every player started with a picture is **light** unless told otherwise,
+and costs a fraction of a normal one. An agent that must see more takes one sharp picture, or switches for a while.
+
+| `--quality` | What it draws | For |
+| --- | --- | --- |
+| `light` (default of `start`) | 640x360 window, 3D picture at half that (the interface stays at full window size, so text reads), smaller textures, no shadows or ambient occlusion, 30 pictures a second, few engine worker threads | story and logic checks, walking around, looking where things are, reading screen text |
+| `normal` | the game's own quality and pacing (uncapped), 640x360 window | anything with timing or looks in it (below) |
+| `full` | the game's own quality in a 1920x1080 window | judging looks on the screen, footage |
+| `none` (= `--headless`) | no picture; capped at 60 loops a second | logic only |
+
+`--res` and `--fps` override the preset. **Say `normal` or `full`** (`start --quality normal`, or `quality NAME normal` on a
+running player) when the test measures: a frame cap changes the timing of fights, jumps and key presses; frame times
+(`perf`, frame judges); pictures that are compared (flicker, camera snaps, before and after, lighting); films. The tool's own
+runs that film or time the game (`playtest`, `learn`, `deeptest`, studio renders) switch a light player to normal by
+themselves. A project's story checks may cap a light player further (20 pictures a second).
+
+**Sharp picture on demand:** `shot NAME --hq` (op `sharp {res, pos, look_at|euler, fov, name, ui, arms, hide}`) takes one
+picture in full quality at 1920x1080, or any size up to 7680x4320, from the player's eye or a free camera, with the interface
+laid over it. The game does not notice: its clock only crawls and the sound is paused for the picture (about 2 seconds), then
+everything is as it was; the window, the view, held keys and the story are not touched. The answer says how long it took and
+by how much the game's clock moved (two ordinary frames). Not in it: IMGUI (`OnGUI`) text. Real-time timers of the game
+(unscaled time) go on during those seconds. Time passes between two commands: to take the light and the sharp picture of
+one moment of a fight, first `scale {value: 0.002}`, then both, then `scale {value: 1}`.
+
+**What a light picture does not show well:** thin outlines, small things far away, fine detail in the dark, lamp glow. Text
+and the interface are as sharp as the window.
+`record NAME start --look full` films a light player in full quality and puts it back at `stop`; without it a light player's
+film is as small as its window.
+
+Nothing of this is stored on the PC: a preset changes only the running process, never the quality level or a saved option,
+and agent builds keep their own settings store (product name plus " AgentPlay"), apart from the game a person plays. A project
+tunes the presets in `agentplay.json`: `"quality": {"level": "<the level a new player gets>", "lightRes": "640x360",
+"lightFps": 30, "light": {"scale": 0.5, "mip": 1, "shadows": 0, "ssao": 0, "msaa": 1, "aniso": 0, "workers": 4}}`.
+`status` answers with `quality`, and `list` shows it per player. A build made before light mode starts as normal and says so.
 
 ## Play like a person (shared ops)
 
@@ -164,7 +205,7 @@ hotspots with `AgentPlayAttention.Hotspots` and says when the game has the view 
 ## Record video
 
 ```
-python tools/agentplay/agentplay.py record NAME start --label "what this shows"   # --fps 15 --res 960x540 --max-minutes 60 --sound
+python tools/agentplay/agentplay.py record NAME start --label "what this shows"   # --fps 15 --res 960x540 (light player: its window) --look full --sound
 python tools/agentplay/agentplay.py record NAME mark "the door should open now"     # a caption at this moment
 python tools/agentplay/agentplay.py record NAME stop                                # encodes and stores it; prints the paths
 python tools/agentplay/agentplay.py video sheet last --from 30 --to 60             # what an agent looks at instead of the video

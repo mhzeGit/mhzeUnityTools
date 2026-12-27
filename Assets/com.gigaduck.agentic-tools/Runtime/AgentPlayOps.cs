@@ -58,12 +58,12 @@ namespace Gigaduck.AgenticTools.AgentPlay
         public static string InteractKey = "E";
         public static float Reach = 2.2f;
 
-        public static readonly string[] Names = { "record", "studio", "until", "observe", "aim", "interact", "approach", "screen", "perf", "attention", "point" };
+        public static readonly string[] Names = { "record", "studio", "until", "observe", "aim", "interact", "approach", "screen", "perf", "attention", "point", "quality", "sharp" };
 
         // Ops that only read or that the recorder would only clutter with captions.
         private static readonly HashSet<string> Quiet = new HashSet<string>
         {
-            "status", "observe", "record", "studio", "errors", "summary", "find", "screen", "shot", "shots", "sheet", "perf", "attention",
+            "status", "observe", "record", "studio", "errors", "summary", "find", "screen", "shot", "shots", "sheet", "perf", "attention", "quality", "sharp",
         };
 
         private static string _out;
@@ -118,7 +118,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
 
         private sealed class FrameSampler : MonoBehaviour
         {
-            private void Update() => Sample(Time.unscaledDeltaTime);
+            private void Update() { if (!AgentPlayRecorder.Held) Sample(Time.unscaledDeltaTime); } // not the frames of a sharp picture
             private void LateUpdate() { if (_mute || AgentPlayRecorder.WantsSound) KeepSilent(); }
         }
 
@@ -177,6 +177,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
         private static void Perf(Dictionary<string, object> c, Dictionary<string, object> r)
         {
             int n = Frames.Count;
+            r["quality"] = AgentPlayQuality.Current;
             r["frames"] = n;
             r["seconds"] = Round(_frameSum);
             r["fps"] = n > 0 ? Round(n / Mathf.Max(0.001f, _frameSum)) : 0f;
@@ -213,6 +214,8 @@ namespace Gigaduck.AgenticTools.AgentPlay
                 case "perf": return Once(() => Perf(c, r));
                 case "attention": return Once(() => Attention(c, r, fail));
                 case "point": return Point(c, r, fail);
+                case "quality": return AgentPlayQuality.Op(c, r, fail);
+                case "sharp": return AgentPlayQuality.Sharp(c, r, fail);
                 default: return Once(() => fail("not a shared op: " + op));
             }
         }
@@ -229,6 +232,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
             AgentPlayRecorder rec = AgentPlayRecorder.Active;
             r["recording"] = rec != null && !rec.Stopped ? rec.Id : (object)false;
             r["looking"] = AgentPlayAttention.Focus;
+            r["quality"] = AgentPlayQuality.Current;
             if (AgentPlayHandsOff.Active) r["realInput"] = AgentPlayHandsOff.WindowState + ", " + AgentPlayHandsOff.SwitchedOff + " device(s) switched off";
         }
 
