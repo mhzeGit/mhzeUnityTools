@@ -1367,7 +1367,10 @@ def launch_player(name, scene="", headless=False, window=True, res=None, fps=0, 
     if folder_of_build:
         hold(Path(folder_of_build).resolve(), name)  # before the wait in the player queue: no clean-up takes it meanwhile
     for attempt in range(3):
-        with agentplay_room.for_one_game(headless, room_wait, name, quality == "light") as place:
+        # a build from before light mode draws normally, so it needs a normal game's graphics memory
+        newest = Path(folder_of_build).resolve() if folder_of_build else latest_build()
+        light = quality == "light" and newest is not None and has_quality(newest)
+        with agentplay_room.for_one_game(headless, room_wait, name, light) as place:
             build = Path(folder_of_build).resolve() if folder_of_build else latest_build()
             if build is None or not (build / EXE).exists():
                 fail("no build yet: run agentplay.py build" if not folder_of_build else "no player in %s" % build, 2)

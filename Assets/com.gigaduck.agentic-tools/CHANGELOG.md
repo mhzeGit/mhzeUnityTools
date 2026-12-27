@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.20.2 - 2026-12-27
+
+- A light start on a build from before light mode reserves a normal game's graphics memory.
+
 ## 1.20.1 - 2026-12-27
 
 - Light players: the 3D picture at three quarters (measured: the same cost as half, and it shows more), textures two levels down.
