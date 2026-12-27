@@ -1,8 +1,13 @@
 # Changelog
 
+## 1.20.1 - 2026-12-27
+
+- Light players: the 3D picture at three quarters (measured: the same cost as half, and it shows more), textures two levels down.
+- A sharp picture stops the game's clock except for the one frame it draws, so dialog on real time waits for it too.
+
 ## 1.20.0 - 2026-12-27
 
-- **Light players are the default** of `start`: a 640x360 window, the 3D picture at half that under a sharp interface, smaller
+- **Light players are the default** of `start`: a 640x360 window, the 3D picture at three quarters of that under a sharp interface, smaller
   textures, no shadows or ambient occlusion, 30 pictures a second, four engine worker threads. `--quality normal|full|none`;
   `quality NAME light|normal|full` switches a running player; `status` and `list` show it; `agentplay.json` `"quality"` tunes it.
   `playtest`, `learn`, `deeptest` and studio renders run normal. Headless players are capped at 60 loops a second.

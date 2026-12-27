@@ -139,7 +139,7 @@ and costs a fraction of a normal one. An agent that must see more takes one shar
 
 | `--quality` | What it draws | For |
 | --- | --- | --- |
-| `light` (default of `start`) | 640x360 window, 3D picture at half that (the interface stays at full window size, so text reads), smaller textures, no shadows or ambient occlusion, 30 pictures a second, few engine worker threads | story and logic checks, walking around, looking where things are, reading screen text |
+| `light` (default of `start`) | 640x360 window, 3D picture at three quarters of that (the interface stays at full window size, so text reads), textures at a quarter size, no shadows or ambient occlusion, 30 pictures a second, few engine worker threads | story and logic checks, walking around, looking where things are, reading screen text |
 | `normal` | the game's own quality and pacing (uncapped), 640x360 window | anything with timing or looks in it (below) |
 | `full` | the game's own quality in a 1920x1080 window | judging looks on the screen, footage |
 | `none` (= `--headless`) | no picture; capped at 60 loops a second | logic only |
@@ -152,11 +152,11 @@ themselves. A project's story checks may cap a light player further (20 pictures
 
 **Sharp picture on demand:** `shot NAME --hq` (op `sharp {res, pos, look_at|euler, fov, name, ui, arms, hide}`) takes one
 picture in full quality at 1920x1080, or any size up to 7680x4320, from the player's eye or a free camera, with the interface
-laid over it. The game does not notice: its clock only crawls and the sound is paused for the picture (about 2 seconds), then
+laid over it. The game does not notice: its clock stops and the sound is paused for the picture (about 2 seconds), then
 everything is as it was; the window, the view, held keys and the story are not touched. The answer says how long it took and
-by how much the game's clock moved (two ordinary frames). Not in it: IMGUI (`OnGUI`) text. Real-time timers of the game
-(unscaled time) go on during those seconds. Time passes between two commands: to take the light and the sharp picture of
-one moment of a fight, first `scale {value: 0.002}`, then both, then `scale {value: 1}`.
+by how much the game's clock moved (two ordinary frames). Not in it: IMGUI (`OnGUI`) text. A game timer on real (unscaled)
+time that does not look at the stopped clock goes on during those seconds. Time passes between two commands, subtitles too:
+to take the light and the sharp picture of one moment, first `scale {value: 0}`, then both, then `scale {value: 1}`.
 
 **What a light picture does not show well:** thin outlines, small things far away, fine detail in the dark, lamp glow. Text
 and the interface are as sharp as the window.
@@ -166,7 +166,7 @@ film is as small as its window.
 Nothing of this is stored on the PC: a preset changes only the running process, never the quality level or a saved option,
 and agent builds keep their own settings store (product name plus " AgentPlay"), apart from the game a person plays. A project
 tunes the presets in `agentplay.json`: `"quality": {"level": "<the level a new player gets>", "lightRes": "640x360",
-"lightFps": 30, "light": {"scale": 0.5, "mip": 1, "shadows": 0, "ssao": 0, "msaa": 1, "aniso": 0, "workers": 4}}`.
+"lightFps": 30, "light": {"scale": 0.75, "mip": 2, "shadows": 0, "ssao": 0, "msaa": 1, "aniso": 0, "workers": 4}}`.
 `status` answers with `quality`, and `list` shows it per player. A build made before light mode starts as normal and says so.
 
 ## Play like a person (shared ops)

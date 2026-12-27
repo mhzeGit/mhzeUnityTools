@@ -1324,7 +1324,7 @@ def hold(build, name):
 
 # How much picture a player draws (the player's AgentPlayQuality does it). `start` gives light; the tool's own runs that film
 # or time the game (playtest, learn, deeptest, studio) give normal. A project tunes it in agentplay.json "quality":
-# {"level": "Highest", "lightRes": "640x360", "lightFps": 30, "fullRes": "1920x1080", "light": {"scale": 0.5, "mip": 1}}
+# {"level": "Highest", "lightRes": "640x360", "lightFps": 30, "fullRes": "1920x1080", "light": {"scale": 0.75, "mip": 2}}
 QUALITIES = ("light", "normal", "full", "none")
 HEADLESS_FPS = 60  # a player without a picture has nothing that stops its loop: it would turn a whole core for nothing
 
@@ -1812,7 +1812,7 @@ def main():
     p.add_argument("--window", action="store_true", help="(the default) a real window, as a player runs the game")
     p.add_argument("--batchmode", action="store_true", help="no window: overlay UI is never drawn, so pictures and videos "
                    "miss it; only for quick logic checks")
-    p.add_argument("--quality", choices=QUALITIES, help="how much picture: light (default: small window, 3D at half size, no "
+    p.add_argument("--quality", choices=QUALITIES, help="how much picture: light (default: small window, 3D at three quarters, no "
                    "shadows, 30 pictures a second), normal (the game's own settings and pacing), full (1920x1080), none (= --headless). "
                    "Frame times, fights, jumps, key timing and picture checks need normal or full")
     p.add_argument("--res", help="window size, e.g. 1280x720 (default: by --quality)")

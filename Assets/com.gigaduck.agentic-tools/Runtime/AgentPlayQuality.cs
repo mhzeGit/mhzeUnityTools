@@ -34,8 +34,8 @@ namespace Gigaduck.AgenticTools.AgentPlay
         private static readonly List<Action> Undo = new List<Action>();
         private static readonly Dictionary<string, string> Numbers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["scale"] = "0.5",    // 3D picture, of each side of the window; the interface stays at the window's own size
-            ["mip"] = "1",        // texture levels left away (1: half size, a quarter of the memory)
+            ["scale"] = "0.75",   // 3D picture, of each side of the window (half cost the same and showed less); the interface stays at the window's own size
+            ["mip"] = "2",        // texture levels left away, as the game's own lowest level does (textures at a quarter of each side)
             ["shadows"] = "0",
             ["ssao"] = "0",       // screen space ambient occlusion
             ["msaa"] = "1",
@@ -272,8 +272,9 @@ namespace Gigaduck.AgenticTools.AgentPlay
 
         /// <summary>
         /// sharp {res: "1920x1080", name?, pos?, look_at?|euler?, fov?, ui: true, arms?, hide: [..]}: one picture of the finished
-        /// screen in full quality, at any size, from the player's eye or a free camera. The game all but stands still for it (the
-        /// clock crawls, the sound is paused, then as before), the window, the view and the input are not touched.
+        /// screen in full quality, at any size, from the player's eye or a free camera. The game stands still for it (its clock
+        /// stops but for the one crawling frame that is drawn, the sound is paused, then as before); the window, the view and
+        /// the input are not touched.
         /// <c>now: true</c> takes the screen exactly as it is, in the quality in force, at the window's size (what a light
         /// player sees), and the game runs on.
         /// </summary>
@@ -290,7 +291,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
 
             var clock = System.Diagnostics.Stopwatch.StartNew();
             float scale = Time.timeScale, game = Time.time;
-            // Time crawls rather than stops: games take a stopped clock for their pause menu and hide things. A paused game stays paused.
+            // A game that was paused stays paused for the picture too.
             float crawl = scale > 0f ? Mathf.Min(scale, Crawl) : 0f;
             bool soundPaused = AudioListener.pause;
             string was = Current;
@@ -299,14 +300,23 @@ namespace Gigaduck.AgenticTools.AgentPlay
             var parts = new Dictionary<string, object>();
             try
             {
-                Time.timeScale = crawl;
+                // Stopped: what runs on real time but waits for a stopped game (dialog) waits.
+                Time.timeScale = 0f;
                 AudioListener.pause = true;
                 AgentPlayRecorder.Held = true;
                 try
                 {
                     if (was == Light) Apply(Full);
-                    // The rebuilt renderer and the full textures are ready after a few frames.
-                    for (int i = 0; i < 3; i++) yield return null;
+                    // The rebuilt renderer and the full textures are ready after a few frames of the usual speed.
+                    for (int i = 0, smooth = 0; i < 40 && smooth < 3; i++)
+                    {
+                        yield return null;
+                        smooth = Time.unscaledDeltaTime < 0.1f ? smooth + 1 : 0;
+                    }
+
+                    // One crawling frame for the picture: a game takes a stopped clock for its pause menu and hides things.
+                    Time.timeScale = crawl;
+                    yield return null;
                     yield return new WaitForEndOfFrame();
                     parts["full"] = (int)clock.ElapsedMilliseconds;
 
@@ -334,6 +344,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
                 }
                 finally
                 {
+                    Time.timeScale = 0f;
                     rig?.Dispose();
                     Canvas.ForceUpdateCanvases();
                     if (was == Light && Current != Light) Apply(Light);
@@ -352,7 +363,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
                 if (ownStep) Time.captureDeltaTime = 1f / 30f;
                 try
                 {
-                    if (Time.timeScale == crawl) Time.timeScale = scale;
+                    if (Time.timeScale == 0f) Time.timeScale = scale;
                     yield return null;
                     yield return null;
                 }
@@ -360,7 +371,7 @@ namespace Gigaduck.AgenticTools.AgentPlay
             }
             finally
             {
-                if (Time.timeScale == crawl) Time.timeScale = scale;
+                if (Time.timeScale == 0f || Time.timeScale == crawl) Time.timeScale = scale;
                 AudioListener.pause = soundPaused;
                 AgentPlayRecorder.Held = false;
             }
