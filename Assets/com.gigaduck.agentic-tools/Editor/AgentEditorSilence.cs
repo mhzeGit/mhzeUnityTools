@@ -8,7 +8,8 @@ namespace Gigaduck.AgenticTools
 {
     /// <summary>
     /// An agent's Play Mode in the editor is silent: while the editor Play Mode claim is held (<c>agentplay.py editor
-    /// claim</c>), in every batch-mode editor, and when the <c>fast_play</c> MCP tool starts it. The editor's own
+    /// claim</c>), in editors launched with <c>-agent</c> or <c>-runTests</c>, in batch mode, and when the
+    /// <c>fast_play</c> MCP tool starts it. The editor's own
     /// "Mute Audio" switch is set (it covers AudioMixers and listener-bypassing sources) and put back afterwards. A person's
     /// own Play Mode is left alone. A check that needs the sound sets <c>EditorUtility.audioMasterMute = false</c> while it
     /// renders with <c>AudioRenderer</c>, which sends nothing to the speakers.
@@ -57,8 +58,12 @@ namespace Gigaduck.AgenticTools
 
         private static bool AgentsPlay()
         {
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-agent-audio") >= 0) return false;
-            return Application.isBatchMode || SessionState.GetBool(NextPlayKey, false) || ClaimHeld();
+            string[] args = Environment.GetCommandLineArgs();
+            return Application.isBatchMode
+                || Array.IndexOf(args, "-agent") >= 0
+                || Array.IndexOf(args, "-runTests") >= 0
+                || SessionState.GetBool(NextPlayKey, false)
+                || ClaimHeld();
         }
 
         /// <summary>Whether an agent holds the editor Play Mode claim (the file agentplay.py writes).</summary>

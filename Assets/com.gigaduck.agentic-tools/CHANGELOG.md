@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.20.3 - 2027-01-02
+
+- Editors launched with `-agent` or `-runTests` mute Play Mode and restore the previous audio setting when it ends. Use offline audio rendering for test recordings.
+
 ## 1.20.2 - 2026-12-27
 
 - A light start on a build from before light mode reserves a normal game's graphics memory.
